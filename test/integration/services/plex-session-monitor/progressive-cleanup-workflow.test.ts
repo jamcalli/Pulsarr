@@ -2105,5 +2105,90 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
         1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010,
       ])
     })
+
+    it('deletes Season 1 files imported after a pilotRolling reset', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      await seedShow('pilotRolling', [
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 3,
+          last_watched_episode: 7,
+          current_monitored_season: 3,
+        },
+      ])
+
+      const mockDeleteEpisodeFiles = vi.fn().mockResolvedValue(true)
+      const mockUpdateEpisodesMonitoring = vi.fn().mockResolvedValue(true)
+      stubSonarr(
+        makeFakeSonarr({
+          getEpisodes: vi
+            .fn()
+            .mockResolvedValue(withUnmonitoredS1NonPilots([1, 2, 3], 1566)),
+          deleteEpisodeFiles: mockDeleteEpisodeFiles,
+          updateEpisodesMonitoring: mockUpdateEpisodesMonitoring,
+        }),
+      )
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      const deletedS1FileIds = mockDeleteEpisodeFiles.mock.calls
+        .flatMap((call) => call[0] as number[])
+        .filter((id) => id >= 1000 && id < 2000)
+        .sort((a, b) => a - b)
+      expect(deletedS1FileIds).toEqual([
+        1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010,
+      ])
+
+      const updatedS1Ids = mockUpdateEpisodesMonitoring.mock.calls
+        .flatMap((call) => call[0] as Array<{ id: number; monitored: boolean }>)
+        .filter((ep) => ep.id >= 102 && ep.id <= 110)
+      expect(updatedS1Ids).toEqual([])
+    })
+
+    it('leaves an already pilot-only Season 1 without files alone', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      await seedShow('pilotRolling', [
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 2,
+          last_watched_episode: 3,
+          current_monitored_season: 2,
+        },
+      ])
+
+      const episodes = withUnmonitoredS1NonPilots([1], 1566).map((ep) =>
+        ep.seasonNumber === 1 && ep.episodeNumber > 1
+          ? { ...ep, hasFile: false, episodeFileId: 0 }
+          : ep,
+      )
+
+      const mockGetEpisodes = vi.fn().mockResolvedValue(episodes)
+      const mockDeleteEpisodeFiles = vi.fn().mockResolvedValue(true)
+      const mockUpdateEpisodesMonitoring = vi.fn().mockResolvedValue(true)
+      const mockUpdateSeasonMonitoring = vi.fn().mockResolvedValue(true)
+      stubSonarr(
+        makeFakeSonarr({
+          getEpisodes: mockGetEpisodes,
+          deleteEpisodeFiles: mockDeleteEpisodeFiles,
+          updateEpisodesMonitoring: mockUpdateEpisodesMonitoring,
+          updateSeasonMonitoring: mockUpdateSeasonMonitoring,
+        }),
+      )
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      expect(mockGetEpisodes).toHaveBeenCalledTimes(1)
+      expect(mockDeleteEpisodeFiles).not.toHaveBeenCalled()
+      expect(mockUpdateEpisodesMonitoring).not.toHaveBeenCalled()
+      expect(mockUpdateSeasonMonitoring).not.toHaveBeenCalled()
+    })
   })
 })

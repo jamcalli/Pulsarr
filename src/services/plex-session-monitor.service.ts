@@ -1249,7 +1249,6 @@ export class PlexSessionMonitorService {
     }
   }
 
-  // An unmonitored non-pilot with a file still counts as pilot-only, so its file is kept.
   private async resetSeasonToPilotOnly(
     rollingShow: RollingMonitoredShow,
   ): Promise<void> {
@@ -1279,23 +1278,19 @@ export class PlexSessionMonitorService {
         (ep) => ep.seasonNumber === 1 && ep.id !== pilotEpisode.id,
       )
 
-      if (
-        pilotEpisode.monitored &&
-        nonPilotEpisodes.every((ep) => !ep.monitored)
-      ) {
-        this.log.debug(
-          `Not resetting ${episodeCode(1)} of ${showTitle} to its pilot: only the pilot is monitored already`,
-        )
-        return
-      }
-
       const { deleted, unmonitored } = await this.removeEpisodes(
         sonarr,
         nonPilotEpisodes,
       )
 
-      const level = deleted + unmonitored > 0 ? 'info' : 'debug'
-      this.log[level](
+      if (deleted + unmonitored === 0) {
+        this.log.debug(
+          `${episodeCode(1)} of ${showTitle} already has no monitored non-pilot episodes or files`,
+        )
+        return
+      }
+
+      this.log.info(
         `Progressive cleanup: reset Season 1 of ${showTitle} back to pilot-only (deleted ${deleted} episode files, unmonitored ${unmonitored} episodes)`,
       )
     } catch (error) {
