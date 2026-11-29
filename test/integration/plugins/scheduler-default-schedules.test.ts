@@ -105,6 +105,9 @@ describe('scheduler rows on first boot', { timeout: 30_000 }, () => {
     expect(
       await booted.db.getScheduleByName('plex-rolling-pilot-sync'),
     ).toMatchObject({ type: 'interval', config: { hours: 24 }, enabled: false })
+    expect(
+      await booted.db.getScheduleByName('plex-rolling-progressive-cleanup'),
+    ).toMatchObject({ type: 'interval', config: { hours: 24 }, enabled: false })
   })
 
   describe('session monitoring settings', () => {
@@ -112,9 +115,14 @@ describe('scheduler rows on first boot', { timeout: 30_000 }, () => {
       'plex-session-monitor',
       'plex-rolling-auto-reset',
       'plex-rolling-pilot-sync',
+      'plex-rolling-progressive-cleanup',
     ]
 
-    const saveSettings = (booted: FastifyInstance, enableAutoReset: boolean) =>
+    const saveSettings = (
+      booted: FastifyInstance,
+      enableAutoReset: boolean,
+      enableProgressiveCleanup = true,
+    ) =>
       booted.inject({
         method: 'PUT',
         url: '/v1/config',
@@ -126,6 +134,7 @@ describe('scheduler rows on first boot', { timeout: 30_000 }, () => {
             enableAutoReset,
             inactivityResetDays: 7,
             autoResetIntervalHours: 24,
+            enableProgressiveCleanup,
           },
         },
       })
@@ -183,6 +192,10 @@ describe('scheduler rows on first boot', { timeout: 30_000 }, () => {
       expect(
         (await booted.db.getScheduleByName('plex-rolling-pilot-sync'))?.config,
       ).toEqual({ hours: 6 })
+      expect(
+        (await booted.db.getScheduleByName('plex-rolling-progressive-cleanup'))
+          ?.config,
+      ).toEqual({ hours: 6 })
     })
 
     it('stop only the auto reset job when auto reset is turned off', async () => {
@@ -199,8 +212,81 @@ describe('scheduler rows on first boot', { timeout: 30_000 }, () => {
         expect(await liveJobs(booted)).toEqual([
           'plex-session-monitor',
           'plex-rolling-pilot-sync',
+          'plex-rolling-progressive-cleanup',
         ])
       })
+    })
+
+    it('stop only the progressive cleanup job when it is turned off', async () => {
+      const booted = await boot()
+      booted.config.authenticationMethod = 'disabled'
+      await saveSettings(booted, true, true)
+      await vi.waitFor(async () => {
+        expect(await liveJobs(booted)).toEqual(SESSION_JOBS)
+      })
+
+      await saveSettings(booted, true, false)
+
+      await vi.waitFor(async () => {
+        expect(await liveJobs(booted)).toEqual([
+          'plex-session-monitor',
+          'plex-rolling-auto-reset',
+          'plex-rolling-pilot-sync',
+        ])
+      })
+    })
+
+    it('runs the progressive cleanup pass when the cleanup job executes while enabled', async () => {
+      const booted = await boot()
+      booted.config.authenticationMethod = 'disabled'
+      await saveSettings(booted, true, true)
+      await vi.waitFor(async () => {
+        expect(await liveJobs(booted)).toEqual(SESSION_JOBS)
+      })
+      const runCleanup = vi
+        .spyOn(booted.plexSessionMonitor, 'runScheduledProgressiveCleanup')
+        .mockResolvedValue(undefined)
+
+      const outcome = await booted.scheduler.runJobNow(
+        'plex-rolling-progressive-cleanup',
+      )
+
+      expect(outcome).toBe('completed')
+      expect(runCleanup).toHaveBeenCalledTimes(1)
+    })
+
+    it('skips the progressive cleanup pass when monitoring or progressive cleanup is disabled', async () => {
+      const booted = await boot()
+      booted.config.authenticationMethod = 'disabled'
+      await saveSettings(booted, true, true)
+      await vi.waitFor(async () => {
+        expect(await liveJobs(booted)).toEqual(SESSION_JOBS)
+      })
+      const runCleanup = vi
+        .spyOn(booted.plexSessionMonitor, 'runScheduledProgressiveCleanup')
+        .mockResolvedValue(undefined)
+
+      booted.config.plexSessionMonitoring = {
+        enabled: false,
+        pollingIntervalMinutes: 15,
+        remainingEpisodes: 2,
+        enableProgressiveCleanup: true,
+      }
+      expect(
+        await booted.scheduler.runJobNow('plex-rolling-progressive-cleanup'),
+      ).toBe('completed')
+
+      booted.config.plexSessionMonitoring = {
+        enabled: true,
+        pollingIntervalMinutes: 15,
+        remainingEpisodes: 2,
+        enableProgressiveCleanup: false,
+      }
+      expect(
+        await booted.scheduler.runJobNow('plex-rolling-progressive-cleanup'),
+      ).toBe('completed')
+
+      expect(runCleanup).not.toHaveBeenCalled()
     })
   })
 
@@ -330,6 +416,10 @@ describe('scheduler rows on first boot', { timeout: 30_000 }, () => {
       ).toEqual({ hours: 6 })
       expect(
         (await booted.db.getScheduleByName('plex-rolling-pilot-sync'))?.config,
+      ).toEqual({ hours: 6 })
+      expect(
+        (await booted.db.getScheduleByName('plex-rolling-progressive-cleanup'))
+          ?.config,
       ).toEqual({ hours: 6 })
     })
   })

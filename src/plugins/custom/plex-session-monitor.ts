@@ -1,6 +1,7 @@
 import { PLEX_SESSION_MONITORING_DEFAULTS } from '@root/schemas/session-monitoring/session-monitoring-config.schema.js'
 import {
   isAutoResetEnabled,
+  isProgressiveCleanupEnabled,
   SESSION_MONITOR_JOBS,
   type SessionMonitorJob,
   sessionMonitorJobSchedules,
@@ -109,6 +110,21 @@ export default fp(
             await service.syncNewSeasonPilots()
 
             fastify.log.info('New season pilot sync task completed')
+          },
+          'plex-rolling-progressive-cleanup': async () => {
+            if (
+              !isProgressiveCleanupEnabled(fastify.config.plexSessionMonitoring)
+            ) {
+              fastify.log.debug(
+                'Plex session monitoring or progressive cleanup is disabled, skipping progressive cleanup task',
+              )
+              return
+            }
+
+            fastify.log.debug('Starting scheduled progressive cleanup task')
+            await service.runScheduledProgressiveCleanup()
+
+            fastify.log.info('Scheduled progressive cleanup task completed')
           },
         }
 
