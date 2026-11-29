@@ -1767,4 +1767,343 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
       expect(mockGetActiveSessions).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('Scheduled progressive cleanup', () => {
+    const yesterday = () =>
+      new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+
+    const seedShow = async (
+      monitoringType:
+        | 'pilotRolling'
+        | 'firstSeasonRolling'
+        | 'allSeasonPilotRolling',
+      viewers: Array<{
+        plex_user_id: string
+        plex_username: string
+        last_watched_season: number
+        last_watched_episode: number
+        current_monitored_season: number
+        last_session_date?: string
+      }>,
+      show: {
+        show_title?: string
+        sonarr_series_id?: number
+        sonarr_instance_id?: number
+        tvdb_id?: string
+      } = {},
+    ) => {
+      const knex = getTestDatabase()
+      const base = {
+        show_title: 'Stella',
+        monitoring_type: monitoringType,
+        sonarr_series_id: 1566,
+        sonarr_instance_id: 1,
+        tvdb_id: '90210',
+        ...show,
+      }
+      await insertRollingShow(knex, base)
+      const defaultDate = yesterday()
+      for (const viewer of viewers) {
+        await insertRollingShow(knex, {
+          ...base,
+          last_session_date: defaultDate,
+          ...viewer,
+        })
+      }
+    }
+
+    const stubSonarr = (fakeSonarr: ReturnType<typeof makeFakeSonarr>) => {
+      app.sonarrManager.getSonarrService = vi
+        .fn()
+        .mockReturnValue(
+          fakeSonarr as unknown as ReturnType<
+            typeof app.sonarrManager.getSonarrService
+          >,
+        )
+    }
+
+    const withUnmonitoredS1NonPilots = (seasons: number[], seriesId: number) =>
+      makeEpisodesWithFiles(seasons, seriesId).map((ep) =>
+        ep.seasonNumber === 1 && ep.episodeNumber > 1
+          ? { ...ep, monitored: false }
+          : ep,
+      )
+
+    it('deletes files imported after the cleanup (allSeasonPilotRolling)', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      await seedShow('allSeasonPilotRolling', [
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 2,
+          last_watched_episode: 3,
+          current_monitored_season: 2,
+        },
+      ])
+
+      const mockDeleteEpisodeFiles = vi.fn().mockResolvedValue(true)
+      const mockUpdateEpisodesMonitoring = vi.fn().mockResolvedValue(true)
+      stubSonarr(
+        makeFakeSonarr({
+          getEpisodes: vi
+            .fn()
+            .mockResolvedValue(withUnmonitoredS1NonPilots([1, 2], 1566)),
+          deleteEpisodeFiles: mockDeleteEpisodeFiles,
+          updateEpisodesMonitoring: mockUpdateEpisodesMonitoring,
+        }),
+      )
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      const deletedFileIds = mockDeleteEpisodeFiles.mock.calls
+        .flatMap((call) => call[0] as number[])
+        .sort((a, b) => a - b)
+      expect(deletedFileIds).toEqual([
+        1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010,
+      ])
+
+      const unmonitoredPilots = mockUpdateEpisodesMonitoring.mock.calls
+        .flatMap((call) => call[0] as Array<{ id: number; monitored: boolean }>)
+        .filter((ep) => ep.id === 101 && ep.monitored === false)
+      expect(unmonitoredPilots).toEqual([])
+    })
+
+    it('never removes a season an active viewer behind still needs', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      await seedShow('firstSeasonRolling', [
+        {
+          plex_user_id: 'u_storm',
+          plex_username: 'stormshaker',
+          last_watched_season: 1,
+          last_watched_episode: 3,
+          current_monitored_season: 1,
+        },
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 4,
+          last_watched_episode: 7,
+          current_monitored_season: 5,
+        },
+      ])
+
+      const mockUpdateSeasonMonitoring = vi.fn().mockResolvedValue(true)
+      const mockDeleteEpisodeFiles = vi.fn().mockResolvedValue(true)
+      stubSonarr(
+        makeFakeSonarr({
+          getEpisodes: vi
+            .fn()
+            .mockResolvedValue(makeEpisodesWithFiles([2, 3, 4], 1566)),
+          updateSeasonMonitoring: mockUpdateSeasonMonitoring,
+          deleteEpisodeFiles: mockDeleteEpisodeFiles,
+        }),
+      )
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      const unmonitoredSeasons = mockUpdateSeasonMonitoring.mock.calls
+        .filter((call) => call[2] === false)
+        .map((call) => call[1])
+      expect(unmonitoredSeasons).toEqual([3])
+
+      const deletedFileIds = mockDeleteEpisodeFiles.mock.calls
+        .flatMap((call) => call[0] as number[])
+        .sort((a, b) => a - b)
+      expect(deletedFileIds).toEqual([
+        3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009, 3010,
+      ])
+    })
+
+    it('leaves shows without an active viewer alone', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      const longAgo = new Date(
+        Date.now() - 30 * 24 * 60 * 60 * 1000,
+      ).toISOString()
+
+      await seedShow('firstSeasonRolling', [
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 4,
+          last_watched_episode: 7,
+          current_monitored_season: 5,
+          last_session_date: longAgo,
+        },
+      ])
+
+      const mockGetEpisodes = vi.fn().mockResolvedValue([])
+      stubSonarr(makeFakeSonarr({ getEpisodes: mockGetEpisodes }))
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      expect(mockGetEpisodes).not.toHaveBeenCalled()
+    })
+
+    it('does not let a filtered-out viewer protect a season', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig({
+          filterUsers: ['nicole3876'],
+        }),
+      })
+
+      await seedShow('firstSeasonRolling', [
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 4,
+          last_watched_episode: 7,
+          current_monitored_season: 5,
+        },
+        {
+          plex_user_id: 'u_storm',
+          plex_username: 'stormshaker',
+          last_watched_season: 2,
+          last_watched_episode: 4,
+          current_monitored_season: 2,
+        },
+      ])
+
+      const mockUpdateSeasonMonitoring = vi.fn().mockResolvedValue(true)
+      stubSonarr(
+        makeFakeSonarr({
+          getEpisodes: vi
+            .fn()
+            .mockResolvedValue(makeEpisodesWithFiles([2, 3], 1566)),
+          updateSeasonMonitoring: mockUpdateSeasonMonitoring,
+        }),
+      )
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      const unmonitoredSeasons = mockUpdateSeasonMonitoring.mock.calls
+        .filter((call) => call[2] === false)
+        .map((call) => call[1])
+        .sort((a, b) => a - b)
+      expect(unmonitoredSeasons).toEqual([2, 3])
+    })
+
+    it('does nothing while progressive cleanup is off', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig({
+          enableProgressiveCleanup: false,
+        }),
+      })
+
+      await seedShow('allSeasonPilotRolling', [
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 2,
+          last_watched_episode: 3,
+          current_monitored_season: 2,
+        },
+      ])
+
+      const mockGetEpisodes = vi
+        .fn()
+        .mockResolvedValue(makeEpisodesWithFiles([1, 2], 1566))
+      stubSonarr(makeFakeSonarr({ getEpisodes: mockGetEpisodes }))
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      expect(mockGetEpisodes).not.toHaveBeenCalled()
+    })
+
+    it('keeps going when one show fails', async () => {
+      const knex = getTestDatabase()
+
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      await knex('sonarr_instances').insert({
+        id: 2,
+        name: '4K Sonarr',
+        base_url: 'http://test-sonarr-4k:8989',
+        api_key: 'test_sonarr_4k_api_key_1234567890abcdef',
+        quality_profile: '1',
+        root_folder: '/data/shows-4k',
+        bypass_ignored: false,
+        season_monitoring: 'firstSeasonRolling',
+        monitor_new_items: 'all',
+        search_on_add: true,
+        tags: JSON.stringify([]),
+        is_default: false,
+        is_enabled: true,
+        synced_instances: JSON.stringify([]),
+        series_type: 'standard',
+        create_season_folders: false,
+      })
+
+      // Failing show inserted first (and alphabetically first) to prove the loop continues after a failure.
+      await seedShow(
+        'allSeasonPilotRolling',
+        [
+          {
+            plex_user_id: 'u_nicole',
+            plex_username: 'nicole3876',
+            last_watched_season: 2,
+            last_watched_episode: 3,
+            current_monitored_season: 2,
+          },
+        ],
+        {
+          show_title: 'Alpha',
+          sonarr_series_id: 1567,
+          sonarr_instance_id: 2,
+          tvdb_id: '90211',
+        },
+      )
+      await seedShow('allSeasonPilotRolling', [
+        {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 2,
+          last_watched_episode: 3,
+          current_monitored_season: 2,
+        },
+      ])
+
+      const mockDeleteEpisodeFiles = vi.fn().mockResolvedValue(true)
+      const fakeSonarr = makeFakeSonarr({
+        getEpisodes: vi
+          .fn()
+          .mockResolvedValue(withUnmonitoredS1NonPilots([1, 2], 1566)),
+        deleteEpisodeFiles: mockDeleteEpisodeFiles,
+      })
+
+      const mockGetSonarrService = vi
+        .fn()
+        .mockImplementation((instanceId: number) =>
+          instanceId === 1
+            ? (fakeSonarr as unknown as ReturnType<
+                typeof app.sonarrManager.getSonarrService
+              >)
+            : undefined,
+        )
+      app.sonarrManager.getSonarrService = mockGetSonarrService
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      expect(mockGetSonarrService.mock.calls.map((call) => call[0])).toEqual([
+        2, 1,
+      ])
+
+      const deletedFileIds = mockDeleteEpisodeFiles.mock.calls
+        .flatMap((call) => call[0] as number[])
+        .sort((a, b) => a - b)
+      expect(deletedFileIds).toEqual([
+        1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010,
+      ])
+    })
+  })
 })

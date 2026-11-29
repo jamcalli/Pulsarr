@@ -1,6 +1,7 @@
 import type { RollingMonitoredShow } from '@root/types/plex-session.types.js'
 import {
   collectSeasonsEligibleForCleanup,
+  pickCleanupAnchors,
   userNeedsSeason,
 } from '@services/plex-session-monitor/cleanup-predicates.js'
 import { describe, expect, it } from 'vitest'
@@ -167,5 +168,70 @@ describe('collectSeasonsEligibleForCleanup', () => {
       })
       expect(userNeedsSeason(user, 1)).toBe(false)
     })
+  })
+})
+
+describe('pickCleanupAnchors', () => {
+  it('picks the viewer furthest ahead per show', () => {
+    const behind = makeUser({
+      id: 1,
+      plex_username: 'a',
+      plex_user_id: 'u1',
+      last_watched_season: 1,
+      current_monitored_season: 1,
+    })
+    const ahead = makeUser({
+      id: 2,
+      plex_username: 'b',
+      plex_user_id: 'u2',
+      last_watched_season: 4,
+      current_monitored_season: 5,
+    })
+    expect(pickCleanupAnchors([behind, ahead])).toEqual([ahead])
+  })
+
+  it('caps a viewer by their monitored mark', () => {
+    const uncappedProgress = makeUser({
+      id: 1,
+      plex_username: 'a',
+      plex_user_id: 'u1',
+      last_watched_season: 4,
+      current_monitored_season: 2,
+    })
+    const monitoredHigher = makeUser({
+      id: 2,
+      plex_username: 'b',
+      plex_user_id: 'u2',
+      last_watched_season: 3,
+      current_monitored_season: 3,
+    })
+    expect(pickCleanupAnchors([uncappedProgress, monitoredHigher])).toEqual([
+      monitoredHigher,
+    ])
+  })
+
+  it('keeps shows on different instances apart', () => {
+    const instance1 = makeUser({
+      id: 1,
+      sonarr_instance_id: 1,
+      plex_username: 'a',
+      last_watched_season: 2,
+      current_monitored_season: 2,
+    })
+    const instance2 = makeUser({
+      id: 2,
+      sonarr_instance_id: 2,
+      plex_username: 'a',
+      last_watched_season: 3,
+      current_monitored_season: 3,
+    })
+    expect(pickCleanupAnchors([instance1, instance2])).toEqual([
+      instance1,
+      instance2,
+    ])
+  })
+
+  it('returns nothing for no viewers', () => {
+    expect(pickCleanupAnchors([])).toEqual([])
   })
 })

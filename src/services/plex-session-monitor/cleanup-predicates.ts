@@ -22,3 +22,25 @@ export function collectSeasonsEligibleForCleanup(
   }
   return seasons
 }
+
+function cleanupReach(viewer: RollingMonitoredShow): number {
+  return Math.min(
+    viewer.last_watched_season ?? 0,
+    viewer.current_monitored_season,
+  )
+}
+
+/** Picks one anchor row per show (instance + series), choosing the active viewer furthest ahead within their monitored mark. */
+export function pickCleanupAnchors(
+  activeViewers: RollingMonitoredShow[],
+): RollingMonitoredShow[] {
+  const anchors = new Map<string, RollingMonitoredShow>()
+  for (const viewer of activeViewers) {
+    const key = `${viewer.sonarr_instance_id}:${viewer.sonarr_series_id}`
+    const current = anchors.get(key)
+    if (!current || cleanupReach(viewer) > cleanupReach(current)) {
+      anchors.set(key, viewer)
+    }
+  }
+  return [...anchors.values()]
+}
