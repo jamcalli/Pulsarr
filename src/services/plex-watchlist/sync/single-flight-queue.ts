@@ -1,3 +1,5 @@
+import { createSerialQueue } from '@utils/serial-queue.js'
+
 export interface SingleFlightQueue<T> {
   /** Joins a pending run with the same key, otherwise queues work to start after every earlier run settles. */
   run(key: string, work: () => Promise<T>): Promise<T>
@@ -7,19 +9,19 @@ export interface SingleFlightQueue<T> {
 
 export function createSingleFlightQueue<T>(): SingleFlightQueue<T> {
   const pending = new Map<string, Promise<T>>()
-  let tail: Promise<void> = Promise.resolve()
+  const queue = createSerialQueue()
 
   return {
     run(key, work) {
       const joined = pending.get(key)
       if (joined) return joined
 
-      const run = tail.then(work, work)
+      const run = queue.run(work)
       const clear = () => {
         pending.delete(key)
       }
       pending.set(key, run)
-      tail = run.then(clear, clear)
+      void run.then(clear, clear)
       return run
     },
     isPending: (key) => pending.has(key),

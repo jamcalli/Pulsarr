@@ -1,5 +1,6 @@
 import {
   isAutoResetEnabled,
+  isProgressiveCleanupEnabled,
   sessionMonitorJobSchedules,
 } from '@services/plex-session-monitor/job-schedules.js'
 import { describe, expect, it } from 'vitest'
@@ -7,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 const settings = (overrides: {
   enabled: boolean
   enableAutoReset?: boolean
+  enableProgressiveCleanup?: boolean
   pollingIntervalMinutes?: number
   autoResetIntervalHours?: number
 }) => ({
@@ -40,12 +42,46 @@ describe('isAutoResetEnabled', () => {
   })
 })
 
+describe('isProgressiveCleanupEnabled', () => {
+  it('is off when monitoring is on and the progressive cleanup setting was never saved', () => {
+    expect(isProgressiveCleanupEnabled(settings({ enabled: true }))).toBe(false)
+  })
+
+  it('is on when monitoring and progressive cleanup are on', () => {
+    expect(
+      isProgressiveCleanupEnabled(
+        settings({ enabled: true, enableProgressiveCleanup: true }),
+      ),
+    ).toBe(true)
+  })
+
+  it('is off when progressive cleanup is explicitly off', () => {
+    expect(
+      isProgressiveCleanupEnabled(
+        settings({ enabled: true, enableProgressiveCleanup: false }),
+      ),
+    ).toBe(false)
+  })
+
+  it('is off while monitoring is off', () => {
+    expect(
+      isProgressiveCleanupEnabled(
+        settings({ enabled: false, enableProgressiveCleanup: true }),
+      ),
+    ).toBe(false)
+  })
+})
+
 describe('sessionMonitorJobSchedules', () => {
   it('turns every job off while session monitoring is off', () => {
     expect(
       enabledJobs(
         sessionMonitorJobSchedules(
-          settings({ enabled: false, enableAutoReset: true }),
+          settings({
+            enabled: false,
+            enableAutoReset: true,
+            enableProgressiveCleanup: true,
+          }),
         ),
       ),
     ).toEqual([])
@@ -55,17 +91,22 @@ describe('sessionMonitorJobSchedules', () => {
     expect(enabledJobs(sessionMonitorJobSchedules(undefined))).toEqual([])
   })
 
-  it('turns every job on when monitoring and auto reset are on', () => {
+  it('turns every job on when monitoring, auto reset and progressive cleanup are on', () => {
     expect(
       enabledJobs(
         sessionMonitorJobSchedules(
-          settings({ enabled: true, enableAutoReset: true }),
+          settings({
+            enabled: true,
+            enableAutoReset: true,
+            enableProgressiveCleanup: true,
+          }),
         ),
       ),
     ).toEqual([
       'plex-session-monitor',
       'plex-rolling-auto-reset',
       'plex-rolling-pilot-sync',
+      'plex-rolling-progressive-cleanup',
     ])
   })
 
@@ -81,10 +122,34 @@ describe('sessionMonitorJobSchedules', () => {
     expect(
       enabledJobs(
         sessionMonitorJobSchedules(
-          settings({ enabled: true, enableAutoReset: false }),
+          settings({
+            enabled: true,
+            enableAutoReset: false,
+            enableProgressiveCleanup: true,
+          }),
         ),
       ),
-    ).toEqual(['plex-session-monitor', 'plex-rolling-pilot-sync'])
+    ).toEqual([
+      'plex-session-monitor',
+      'plex-rolling-pilot-sync',
+      'plex-rolling-progressive-cleanup',
+    ])
+  })
+
+  it('keeps the cleanup job off while progressive cleanup is off', () => {
+    expect(
+      sessionMonitorJobSchedules(
+        settings({ enabled: true, enableAutoReset: true }),
+      )['plex-rolling-progressive-cleanup'].enabled,
+    ).toBe(false)
+  })
+
+  it('keeps the cleanup job off while monitoring is off', () => {
+    expect(
+      sessionMonitorJobSchedules(
+        settings({ enabled: false, enableProgressiveCleanup: true }),
+      )['plex-rolling-progressive-cleanup'].enabled,
+    ).toBe(false)
   })
 
   it('takes each interval from the settings', () => {
@@ -99,5 +164,8 @@ describe('sessionMonitorJobSchedules', () => {
     expect(schedules['plex-session-monitor'].config).toEqual({ minutes: 5 })
     expect(schedules['plex-rolling-auto-reset'].config).toEqual({ hours: 6 })
     expect(schedules['plex-rolling-pilot-sync'].config).toEqual({ hours: 6 })
+    expect(schedules['plex-rolling-progressive-cleanup'].config).toEqual({
+      hours: 6,
+    })
   })
 })

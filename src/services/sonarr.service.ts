@@ -540,7 +540,7 @@ export class SonarrService extends ArrService<SonarrInstance, SonarrSeries> {
     seriesId: number,
     seasonNumber: number,
     monitored: boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       const series = await this.client.get<SonarrSeries>(`series/${seriesId}`)
 
@@ -552,7 +552,20 @@ export class SonarrService extends ArrService<SonarrInstance, SonarrSeries> {
         (s) => s.seasonNumber === seasonNumber,
       )
       if (seasonIndex === -1) {
+        if (!monitored) {
+          this.log.debug(
+            `Series ${seriesId} has no season ${seasonNumber} to unmonitor`,
+          )
+          return false
+        }
         throw new Error(`Season ${seasonNumber} not found`)
+      }
+
+      if (series.seasons[seasonIndex].monitored === monitored) {
+        this.log.debug(
+          `Series ${seriesId} season ${seasonNumber} is already ${monitored ? 'monitored' : 'unmonitored'}`,
+        )
+        return false
       }
 
       series.seasons[seasonIndex].monitored = monitored
@@ -562,6 +575,7 @@ export class SonarrService extends ArrService<SonarrInstance, SonarrSeries> {
       this.log.debug(
         `Updated monitoring for series ${seriesId} season ${seasonNumber} to ${monitored}`,
       )
+      return true
     } catch (error) {
       this.log.error({ error }, 'Error updating season monitoring:')
       throw error
