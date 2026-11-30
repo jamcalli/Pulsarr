@@ -19,7 +19,10 @@ import {
   userNeedsSeason,
 } from '@services/plex-session-monitor/cleanup-predicates.js'
 import { EpisodeNotices } from '@services/plex-session-monitor/episode-notices.js'
-import { sessionMonitorJobSchedules } from '@services/plex-session-monitor/job-schedules.js'
+import {
+  isProgressiveCleanupEnabled,
+  sessionMonitorJobSchedules,
+} from '@services/plex-session-monitor/job-schedules.js'
 import {
   countsFromEpisodes,
   countsFromSeasonStatistics,
@@ -950,15 +953,32 @@ export class PlexSessionMonitorService {
     await sonarr.searchEpisodes(episodes.map((ep) => ep.id))
   }
 
-  /** Deletes the files of the given episodes and unmonitors the monitored ones. */
+  /** Unmonitors the monitored episodes in removed and deletes their files unless an episode outside removed shares the file. */
   private async removeEpisodes(
     sonarr: SonarrService,
-    episodes: SonarrEpisode[],
+    allEpisodes: SonarrEpisode[],
+    removed: SonarrEpisode[],
   ): Promise<{ deleted: number; unmonitored: number }> {
-    const fileIds = episodes
-      .filter((ep) => ep.hasFile === true && ep.episodeFileId > 0)
-      .map((ep) => ep.episodeFileId)
-    const toUnmonitor = episodes
+    const removedIds = new Set(removed.map((ep) => ep.id))
+    // A multi-episode file backs several episodes and Sonarr deletes by file id.
+    const keptFileIds = new Set(
+      allEpisodes
+        .filter((ep) => !removedIds.has(ep.id) && ep.episodeFileId > 0)
+        .map((ep) => ep.episodeFileId),
+    )
+    const fileIds = [
+      ...new Set(
+        removed
+          .filter(
+            (ep) =>
+              ep.hasFile === true &&
+              ep.episodeFileId > 0 &&
+              !keptFileIds.has(ep.episodeFileId),
+          )
+          .map((ep) => ep.episodeFileId),
+      ),
+    ]
+    const toUnmonitor = removed
       .filter((ep) => ep.monitored === true)
       .map((ep) => ({ id: ep.id, monitored: false }))
 
@@ -1035,6 +1055,7 @@ export class PlexSessionMonitorService {
 
       const { deleted, unmonitored } = await this.removeEpisodes(
         sonarr,
+        allEpisodes,
         allEpisodes.filter((ep) => !plan.keeps(ep)),
       )
 
@@ -1042,12 +1063,14 @@ export class PlexSessionMonitorService {
       const seasonsToUnmonitor = [
         ...new Set(allEpisodes.map((ep) => ep.seasonNumber)),
       ].filter((seasonNumber) => seasonNumber > baselineSeason)
+      let unmonitoredSeasons = 0
       for (const seasonNumber of seasonsToUnmonitor) {
-        await sonarr.updateSeasonMonitoring(
+        const wrote = await sonarr.updateSeasonMonitoring(
           show.sonarr_series_id,
           seasonNumber,
           false,
         )
+        if (wrote) unmonitoredSeasons++
       }
 
       const keptToMonitor = plan.monitorsKept
@@ -1060,7 +1083,7 @@ export class PlexSessionMonitorService {
       }
 
       this.log.info(
-        `Reset ${show.show_title} to ${plan.label}: deleted ${deleted} episode files, unmonitored ${unmonitored} episodes and ${seasonsToUnmonitor.length} seasons`,
+        `Reset ${show.show_title} to ${plan.label}: deleted ${deleted} episode files, unmonitored ${unmonitored} episodes and ${unmonitoredSeasons} seasons`,
       )
     } catch (error) {
       this.log.error(
@@ -1155,6 +1178,12 @@ export class PlexSessionMonitorService {
       'sonarr_instance_id' | 'sonarr_series_id' | 'show_title'
     >,
   ): Promise<void> {
+    if (!isProgressiveCleanupEnabled(this.config.plexSessionMonitoring)) {
+      this.log.debug(
+        `Not running scheduled progressive cleanup for ${show.show_title}: progressive cleanup was turned off`,
+      )
+      return
+    }
     const viewers = (await this.getActiveViewers()).filter((viewer) =>
       isSameShow(viewer, show),
     )
@@ -1328,6 +1357,7 @@ export class PlexSessionMonitorService {
 
       const { deleted, unmonitored } = await this.removeEpisodes(
         sonarr,
+        allEpisodes,
         nonPilotEpisodes,
       )
 
@@ -1368,31 +1398,33 @@ export class PlexSessionMonitorService {
 
         const { deleted, unmonitored } = await this.removeEpisodes(
           sonarr,
+          allEpisodes,
           keepPilots
             ? seasonEpisodes.filter((ep) => ep.episodeNumber > 1)
             : seasonEpisodes,
         )
 
-        const level = deleted + unmonitored > 0 ? 'info' : 'debug'
+        const changed = deleted + unmonitored > 0
         if (keepPilots) {
           const pilotEpisode = seasonEpisodes.find(
             (ep) => ep.episodeNumber === 1,
           )
-          if (pilotEpisode && !pilotEpisode.monitored) {
+          const remonitorsPilot = pilotEpisode?.monitored === false
+          if (pilotEpisode && remonitorsPilot) {
             await sonarr.updateEpisodesMonitoring([
               { id: pilotEpisode.id, monitored: true },
             ])
           }
-          this.log[level](
+          this.log[changed || remonitorsPilot ? 'info' : 'debug'](
             `Progressive cleanup: reset season ${seasonNumber} of ${showTitle} to pilot-only (deleted ${deleted} episode files, unmonitored ${unmonitored} episodes)`,
           )
         } else {
-          await sonarr.updateSeasonMonitoring(
+          const unmonitoredSeason = await sonarr.updateSeasonMonitoring(
             sonarrSeriesId,
             seasonNumber,
             false,
           )
-          this.log[level](
+          this.log[changed || unmonitoredSeason ? 'info' : 'debug'](
             `Progressive cleanup: removed season ${seasonNumber} of ${showTitle} (deleted ${deleted} episode files, unmonitored ${unmonitored} episodes)`,
           )
         }

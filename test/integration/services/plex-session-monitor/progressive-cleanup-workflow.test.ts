@@ -2208,6 +2208,232 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
       expect(deletedFileIds).toContain(2001)
     })
 
+    it('leaves the next show alone when progressive cleanup is turned off mid-pass', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      const nicoleAhead = {
+        plex_user_id: 'u_nicole',
+        plex_username: 'nicole3876',
+        last_watched_season: 4,
+        last_watched_episode: 7,
+        current_monitored_season: 5,
+      }
+      await seedShow('firstSeasonRolling', [nicoleAhead], {
+        show_title: 'Alpha',
+        sonarr_series_id: 1567,
+        tvdb_id: '90211',
+      })
+      await seedShow('firstSeasonRolling', [nicoleAhead])
+
+      const alphaHeld = Promise.withResolvers<SonarrEpisode[]>()
+      const mockGetEpisodes = vi
+        .fn()
+        .mockImplementation((seriesId: number) =>
+          seriesId === 1567
+            ? alphaHeld.promise
+            : Promise.resolve(makeEpisodesWithFiles([2, 3], 1566)),
+        )
+      const mockUpdateSeasonMonitoring = vi.fn().mockResolvedValue(true)
+      stubSonarr(
+        makeFakeSonarr({
+          getEpisodes: mockGetEpisodes,
+          updateSeasonMonitoring: mockUpdateSeasonMonitoring,
+        }),
+      )
+
+      const pass = app.plexSessionMonitor.runScheduledProgressiveCleanup()
+      await vi.waitFor(() => expect(mockGetEpisodes).toHaveBeenCalledWith(1567))
+
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig({
+          enableProgressiveCleanup: false,
+        }),
+      })
+      alphaHeld.resolve(makeEpisodesWithFiles([2, 3], 1567))
+      await pass
+
+      expect(mockGetEpisodes.mock.calls.map((call) => call[0])).toEqual([1567])
+      expect(
+        mockUpdateSeasonMonitoring.mock.calls.map((call) => call[0]),
+      ).not.toContain(1566)
+    })
+
+    describe('episodes that share a file', () => {
+      const withSharedPilotFile = (
+        episodes: SonarrEpisode[],
+        overrides: Partial<SonarrEpisode> = {},
+      ) =>
+        episodes.map((ep) =>
+          ep.seasonNumber === 1 && ep.episodeNumber === 2
+            ? { ...ep, episodeFileId: 1001, ...overrides }
+            : ep,
+        )
+
+      const recordWrites = () => {
+        const mocks = {
+          deleteEpisodeFiles: vi.fn().mockResolvedValue(true),
+          updateEpisodesMonitoring: vi.fn().mockResolvedValue(true),
+          updateSeasonMonitoring: vi.fn().mockResolvedValue(true),
+        }
+        const deletedFileIds = () =>
+          mocks.deleteEpisodeFiles.mock.calls.flatMap(
+            (call) => call[0] as number[],
+          )
+        const episodeUpdates = () =>
+          mocks.updateEpisodesMonitoring.mock.calls.flatMap(
+            (call) => call[0] as Array<{ id: number; monitored: boolean }>,
+          )
+        return { mocks, deletedFileIds, episodeUpdates }
+      }
+
+      it('keeps a pilot file that E02 shares when resetting Season 1 of a pilotRolling show', async () => {
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig(),
+        })
+        await seedShow('pilotRolling', [
+          {
+            plex_user_id: 'u_nicole',
+            plex_username: 'nicole3876',
+            last_watched_season: 3,
+            last_watched_episode: 7,
+            current_monitored_season: 3,
+          },
+        ])
+
+        const { mocks, deletedFileIds, episodeUpdates } = recordWrites()
+        stubSonarr(
+          makeFakeSonarr({
+            getEpisodes: vi
+              .fn()
+              .mockResolvedValue(
+                withSharedPilotFile(makeEpisodesWithFiles([1, 2, 3], 1566)),
+              ),
+            ...mocks,
+          }),
+        )
+
+        await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+        expect(deletedFileIds()).not.toContain(1001)
+        expect(deletedFileIds()).toContain(1003)
+        expect(episodeUpdates()).toContainEqual({ id: 102, monitored: false })
+      })
+
+      it('keeps a pilot file that E02 shares when cleaning a season of an allSeasonPilotRolling show', async () => {
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig(),
+        })
+        await seedShow('allSeasonPilotRolling', [
+          {
+            plex_user_id: 'u_nicole',
+            plex_username: 'nicole3876',
+            last_watched_season: 2,
+            last_watched_episode: 3,
+            current_monitored_season: 2,
+          },
+        ])
+
+        const { mocks, deletedFileIds, episodeUpdates } = recordWrites()
+        stubSonarr(
+          makeFakeSonarr({
+            getEpisodes: vi
+              .fn()
+              .mockResolvedValue(
+                withSharedPilotFile(makeEpisodesWithFiles([1, 2], 1566)),
+              ),
+            ...mocks,
+          }),
+        )
+
+        await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+        expect(deletedFileIds()).not.toContain(1001)
+        expect(deletedFileIds()).toContain(1003)
+        expect(episodeUpdates()).toContainEqual({ id: 102, monitored: false })
+        expect(episodeUpdates()).not.toContainEqual({
+          id: 101,
+          monitored: false,
+        })
+      })
+
+      it('keeps a pilot file that E02 shares when resetting a show to its baseline', async () => {
+        const { mocks, deletedFileIds, episodeUpdates } = recordWrites()
+        stubSonarr(
+          makeFakeSonarr({
+            getEpisodes: vi
+              .fn()
+              .mockResolvedValue(
+                withSharedPilotFile(makeEpisodesWithFiles([1, 2], 1566)),
+              ),
+            ...mocks,
+          }),
+        )
+
+        await app.plexSessionMonitor.resetShowToBaseline({
+          monitoring_type: 'pilotRolling',
+          sonarr_series_id: 1566,
+          sonarr_instance_id: 1,
+          show_title: 'Stella',
+        })
+
+        expect(deletedFileIds()).not.toContain(1001)
+        expect(deletedFileIds()).toContain(1003)
+        expect(deletedFileIds()).toContain(2001)
+        expect(episodeUpdates()).toContainEqual({ id: 102, monitored: false })
+      })
+
+      it('makes no Sonarr writes on a second pass over a shared pilot file', async () => {
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig(),
+        })
+        await seedShow('allSeasonPilotRolling', [
+          {
+            plex_user_id: 'u_nicole',
+            plex_username: 'nicole3876',
+            last_watched_season: 2,
+            last_watched_episode: 3,
+            current_monitored_season: 2,
+          },
+        ])
+
+        const before = withSharedPilotFile(makeEpisodesWithFiles([1, 2], 1566))
+        const after = before.map((ep) =>
+          ep.seasonNumber === 1 && ep.episodeNumber > 1
+            ? {
+                ...ep,
+                monitored: false,
+                ...(ep.episodeNumber > 2
+                  ? { hasFile: false, episodeFileId: 0 }
+                  : {}),
+              }
+            : ep,
+        )
+
+        const { mocks } = recordWrites()
+        stubSonarr(
+          makeFakeSonarr({
+            getEpisodes: vi
+              .fn()
+              .mockResolvedValueOnce(before)
+              .mockResolvedValue(after),
+            ...mocks,
+          }),
+        )
+
+        await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+        expect(mocks.deleteEpisodeFiles).toHaveBeenCalled()
+        for (const mock of Object.values(mocks)) mock.mockClear()
+
+        await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+        expect(mocks.deleteEpisodeFiles).not.toHaveBeenCalled()
+        expect(mocks.updateEpisodesMonitoring).not.toHaveBeenCalled()
+        expect(mocks.updateSeasonMonitoring).not.toHaveBeenCalled()
+      })
+    })
+
     describe('runs that overlap a playback', () => {
       const playingNotification = (): PlexPlaySessionNotification => ({
         sessionKey: 'sess-storm',
@@ -2324,25 +2550,24 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
           plexSessionMonitoring: sessionMonitoringConfig(),
         })
 
-        const longAgo = new Date(
-          Date.now() - 30 * 24 * 60 * 60 * 1000,
-        ).toISOString()
-        const stale = {
+        const daysAgo = (days: number) =>
+          new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
+        const stale = (days: number) => ({
           monitoring_type: 'firstSeasonRolling' as const,
           sonarr_instance_id: 1,
-          created_at: longAgo,
-          updated_at: longAgo,
-          last_updated_at: longAgo,
-          last_session_date: longAgo,
-        }
+          created_at: daysAgo(days),
+          updated_at: daysAgo(days),
+          last_updated_at: daysAgo(days),
+          last_session_date: daysAgo(days),
+        })
         await insertRollingShow(knex, {
-          ...stale,
+          ...stale(31),
           show_title: 'Alpha',
           sonarr_series_id: 1567,
           tvdb_id: '90211',
         })
         await insertRollingShow(knex, {
-          ...stale,
+          ...stale(30),
           show_title: 'Stella',
           sonarr_series_id: 1566,
           tvdb_id: '90210',
