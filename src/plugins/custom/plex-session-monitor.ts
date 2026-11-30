@@ -87,7 +87,9 @@ export default fp(
             fastify.log.debug(
               `Starting automatic reset of rolling shows inactive for ${inactivityDays} days`,
             )
-            await service.resetInactiveRollingShows(inactivityDays)
+            await service.resetInactiveRollingShows(inactivityDays, {
+              scheduled: true,
+            })
 
             fastify.log.info(
               `Automatic reset task completed for shows inactive ${inactivityDays}+ days`,

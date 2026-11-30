@@ -2412,15 +2412,11 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
         )
 
         const { mocks } = recordWrites()
-        stubSonarr(
-          makeFakeSonarr({
-            getEpisodes: vi
-              .fn()
-              .mockResolvedValueOnce(before)
-              .mockResolvedValue(after),
-            ...mocks,
-          }),
-        )
+        const mockGetEpisodes = vi
+          .fn()
+          .mockResolvedValueOnce(before)
+          .mockResolvedValue(after)
+        stubSonarr(makeFakeSonarr({ getEpisodes: mockGetEpisodes, ...mocks }))
 
         await app.plexSessionMonitor.runScheduledProgressiveCleanup()
         expect(mocks.deleteEpisodeFiles).toHaveBeenCalled()
@@ -2428,6 +2424,7 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
 
         await app.plexSessionMonitor.runScheduledProgressiveCleanup()
 
+        expect(mockGetEpisodes).toHaveBeenCalledTimes(2)
         expect(mocks.deleteEpisodeFiles).not.toHaveBeenCalled()
         expect(mocks.updateEpisodesMonitoring).not.toHaveBeenCalled()
         expect(mocks.updateSeasonMonitoring).not.toHaveBeenCalled()
@@ -2608,6 +2605,67 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
         expect(stellaRows.map((row) => row.plex_username).sort()).toEqual([
           null,
           'stormshaker',
+        ])
+      })
+
+      it('stops a scheduled auto reset once auto reset is turned off', async () => {
+        const knex = getTestDatabase()
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig({
+            enableAutoReset: true,
+          }),
+        })
+
+        const daysAgo = (days: number) =>
+          new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
+        const stale = (days: number) => ({
+          monitoring_type: 'firstSeasonRolling' as const,
+          sonarr_instance_id: 1,
+          created_at: daysAgo(days),
+          updated_at: daysAgo(days),
+          last_updated_at: daysAgo(days),
+          last_session_date: daysAgo(days),
+        })
+        await insertRollingShow(knex, {
+          ...stale(31),
+          show_title: 'Alpha',
+          sonarr_series_id: 1567,
+          tvdb_id: '90211',
+        })
+        await insertRollingShow(knex, {
+          ...stale(30),
+          show_title: 'Stella',
+          sonarr_series_id: 1566,
+          tvdb_id: '90210',
+        })
+
+        const alphaHeld = Promise.withResolvers<SonarrEpisode[]>()
+        const mockGetEpisodes = vi
+          .fn()
+          .mockImplementation((seriesId: number) =>
+            seriesId === 1567
+              ? alphaHeld.promise
+              : Promise.resolve(makeEpisodesWithFiles([1, 2], 1566)),
+          )
+        stubSonarr(makeFakeSonarr({ getEpisodes: mockGetEpisodes }))
+
+        const reset = app.plexSessionMonitor.resetInactiveRollingShows(7, {
+          scheduled: true,
+        })
+        await vi.waitFor(() =>
+          expect(mockGetEpisodes).toHaveBeenCalledWith(1567),
+        )
+
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig({
+            enableAutoReset: false,
+          }),
+        })
+        alphaHeld.resolve(alphaEpisodes([1, 2]))
+        await reset
+
+        expect(mockGetEpisodes.mock.calls.map((call) => call[0])).toEqual([
+          1567,
         ])
       })
 

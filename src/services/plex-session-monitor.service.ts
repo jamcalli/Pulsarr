@@ -20,6 +20,7 @@ import {
 } from '@services/plex-session-monitor/cleanup-predicates.js'
 import { EpisodeNotices } from '@services/plex-session-monitor/episode-notices.js'
 import {
+  isAutoResetEnabled,
   isProgressiveCleanupEnabled,
   sessionMonitorJobSchedules,
 } from '@services/plex-session-monitor/job-schedules.js'
@@ -1094,9 +1095,10 @@ export class PlexSessionMonitorService {
     }
   }
 
-  /** Resets shows with no activity in inactivityDays and deletes their per-user rows. */
+  /** Resets shows with no activity in inactivityDays and deletes their per-user rows. A scheduled run stops once auto reset is turned off. */
   async resetInactiveRollingShows(
     inactivityDays = PLEX_SESSION_MONITORING_DEFAULTS.inactivityResetDays,
+    { scheduled = false }: { scheduled?: boolean } = {},
   ): Promise<void> {
     try {
       const inactiveShows =
@@ -1113,7 +1115,7 @@ export class PlexSessionMonitorService {
 
       for (const show of inactiveShows) {
         await this.exclusive.run(() =>
-          this.resetIfStillInactive(show, inactivityDays),
+          this.resetIfStillInactive(show, inactivityDays, scheduled),
         )
       }
     } catch (error) {
@@ -1125,8 +1127,16 @@ export class PlexSessionMonitorService {
   private async resetIfStillInactive(
     show: RollingMonitoredShow,
     inactivityDays: number,
+    scheduled: boolean,
   ): Promise<void> {
     try {
+      if (scheduled && !isAutoResetEnabled(this.config.plexSessionMonitoring)) {
+        this.log.debug(
+          `Not resetting ${show.show_title}: auto reset was turned off`,
+        )
+        return
+      }
+
       const inactiveShows =
         await this.db.getInactiveRollingMonitoredShows(inactivityDays)
       const current = inactiveShows.find((row) => row.id === show.id)
