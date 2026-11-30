@@ -508,14 +508,34 @@ describe('SonarrService.updateSeasonMonitoring', () => {
     )
   })
 
-  it('sends no write when the season flag already matches', async () => {
-    await service.updateSeasonMonitoring(42, 2, false)
+  it('returns false with no write when the season flag already matches', async () => {
+    await expect(service.updateSeasonMonitoring(42, 2, false)).resolves.toBe(
+      false,
+    )
 
     expect(puts).toEqual([])
   })
 
-  it('writes the season flag when it differs', async () => {
-    await service.updateSeasonMonitoring(42, 2, true)
+  it('returns false with no write when unmonitoring a season Sonarr does not list', async () => {
+    await expect(service.updateSeasonMonitoring(42, 3, false)).resolves.toBe(
+      false,
+    )
+
+    expect(puts).toEqual([])
+  })
+
+  it('throws when monitoring a season Sonarr does not list', async () => {
+    await expect(service.updateSeasonMonitoring(42, 3, true)).rejects.toThrow(
+      'Season 3 not found',
+    )
+
+    expect(puts).toEqual([])
+  })
+
+  it('returns true after writing the season flag when it differs', async () => {
+    await expect(service.updateSeasonMonitoring(42, 2, true)).resolves.toBe(
+      true,
+    )
 
     expect(puts).toEqual([
       {
