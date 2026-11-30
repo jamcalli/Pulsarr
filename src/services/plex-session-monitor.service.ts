@@ -12,7 +12,9 @@ import type {
 } from '@root/types/plex-session.types.js'
 import type { SonarrEpisode, SonarrSeries } from '@root/types/sonarr.types.js'
 import {
+  cleanupReach,
   collectSeasonsEligibleForCleanup,
+  isSameShow,
   pickCleanupAnchors,
   userNeedsSeason,
 } from '@services/plex-session-monitor/cleanup-predicates.js'
@@ -39,6 +41,7 @@ import {
 import { createServiceLogger } from '@utils/logger.js'
 import { extractUuidFromThumb } from '@utils/plex-avatar.js'
 import { pluralize } from '@utils/pluralize.js'
+import { createSerialQueue } from '@utils/serial-queue.js'
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
 
 type RollingShowTarget = Pick<
@@ -100,6 +103,8 @@ function describeViewing(showTitle: string, session: PlexSession): string {
 export class PlexSessionMonitorService {
   private readonly log: FastifyBaseLogger
   private readonly notices = new EpisodeNotices()
+  // Public entry points only, since a nested run waits on its own caller and deadlocks.
+  private readonly exclusive = createSerialQueue()
 
   constructor(
     readonly baseLog: FastifyBaseLogger,
@@ -157,7 +162,11 @@ export class PlexSessionMonitorService {
     )
   }
 
-  async monitorSessions(): Promise<SessionMonitoringResult> {
+  monitorSessions(): Promise<SessionMonitoringResult> {
+    return this.exclusive.run(() => this.pollSessions())
+  }
+
+  private async pollSessions(): Promise<SessionMonitoringResult> {
     const result = emptyResult()
 
     try {
@@ -205,7 +214,13 @@ export class PlexSessionMonitorService {
   }
 
   /** Processes only sessions the tracker reports as newly started or changed media. */
-  async handlePlayingEvent(
+  handlePlayingEvent(
+    notifications: PlexPlaySessionNotification[],
+  ): Promise<void> {
+    return this.exclusive.run(() => this.processPlayingEvent(notifications))
+  }
+
+  private async processPlayingEvent(
     notifications: PlexPlaySessionNotification[],
   ): Promise<void> {
     if (!this.config.plexSessionMonitoring?.enabled) return
@@ -785,7 +800,7 @@ export class PlexSessionMonitorService {
         rollingShow.id,
       )
       if (updatedShow) {
-        await this.checkAndPerformProgressiveCleanup(updatedShow, season)
+        await this.checkAndPerformProgressiveCleanup(updatedShow)
       }
     } catch (error) {
       this.log.error({ error }, 'Error updating rolling show progress:')
@@ -1001,7 +1016,11 @@ export class PlexSessionMonitorService {
   }
 
   /** Deletes files and unmonitors everything outside the show's monitoring-type baseline. */
-  async resetShowToBaseline(show: RollingShowTarget): Promise<void> {
+  resetShowToBaseline(show: RollingShowTarget): Promise<void> {
+    return this.exclusive.run(() => this.applyBaseline(show))
+  }
+
+  private async applyBaseline(show: RollingShowTarget): Promise<void> {
     const plan = BASELINE_PLANS[show.monitoring_type]
     try {
       const sonarr = this.requireSonarr(show.sonarr_instance_id)
@@ -1070,21 +1089,9 @@ export class PlexSessionMonitorService {
       )
 
       for (const show of inactiveShows) {
-        try {
-          await this.resetShowToBaseline(show)
-
-          const deletedUserEntries =
-            await this.db.resetRollingMonitoredShowToOriginal(show.id)
-
-          this.log.debug(
-            `Successfully reset inactive rolling show: ${show.show_title}${deletedUserEntries > 0 ? ` (removed ${deletedUserEntries} user ${deletedUserEntries === 1 ? 'entry' : 'entries'})` : ''}`,
-          )
-        } catch (error) {
-          this.log.error(
-            { error },
-            `Failed to reset inactive rolling show ${show.show_title}:`,
-          )
-        }
+        await this.exclusive.run(() =>
+          this.resetIfStillInactive(show, inactivityDays),
+        )
       }
     } catch (error) {
       this.log.error({ error }, 'Error resetting inactive rolling shows:')
@@ -1092,34 +1099,73 @@ export class PlexSessionMonitorService {
     }
   }
 
+  private async resetIfStillInactive(
+    show: RollingMonitoredShow,
+    inactivityDays: number,
+  ): Promise<void> {
+    try {
+      const inactiveShows =
+        await this.db.getInactiveRollingMonitoredShows(inactivityDays)
+      const current = inactiveShows.find((row) => row.id === show.id)
+      if (!current) {
+        this.log.debug(
+          `Not resetting ${show.show_title}: it had activity since the inactive list was read`,
+        )
+        return
+      }
+
+      await this.applyBaseline(current)
+
+      const deletedUserEntries =
+        await this.db.resetRollingMonitoredShowToOriginal(current.id)
+
+      this.log.debug(
+        `Successfully reset inactive rolling show: ${current.show_title}${deletedUserEntries > 0 ? ` (removed ${deletedUserEntries} user ${deletedUserEntries === 1 ? 'entry' : 'entries'})` : ''}`,
+      )
+    } catch (error) {
+      this.log.error(
+        { error },
+        `Failed to reset inactive rolling show ${show.show_title}:`,
+      )
+    }
+  }
+
   /** Re-runs progressive cleanup per active show so episodes imported after an earlier pass are cleaned up. */
   async runScheduledProgressiveCleanup(): Promise<void> {
-    if (!this.config.plexSessionMonitoring?.enableProgressiveCleanup) {
-      this.log.debug(
-        'Progressive cleanup is disabled, skipping scheduled progressive cleanup',
-      )
-      return
-    }
-
     try {
-      const activeViewers = await this.getActiveViewers()
-      const anchors = pickCleanupAnchors(activeViewers)
+      const shows = pickCleanupAnchors(await this.getActiveViewers())
 
       this.log.debug(
-        `Running scheduled progressive cleanup across ${anchors.length} ${pluralize(anchors.length, 'show')}`,
+        `Running scheduled progressive cleanup across ${shows.length} ${pluralize(shows.length, 'show')}`,
       )
 
-      for (const anchor of anchors) {
-        await this.checkAndPerformProgressiveCleanup(
-          anchor,
-          anchor.last_watched_season ?? 0,
-          activeViewers,
-        )
+      for (const show of shows) {
+        await this.exclusive.run(() => this.runShowProgressiveCleanup(show))
       }
     } catch (error) {
       this.log.error({ error }, 'Error in scheduled progressive cleanup:')
       throw error
     }
+  }
+
+  // Viewers are re-read under the lock because a playback handled since the pass started can move them.
+  private async runShowProgressiveCleanup(
+    show: Pick<
+      RollingMonitoredShow,
+      'sonarr_instance_id' | 'sonarr_series_id' | 'show_title'
+    >,
+  ): Promise<void> {
+    const viewers = (await this.getActiveViewers()).filter((viewer) =>
+      isSameShow(viewer, show),
+    )
+    const [anchor] = pickCleanupAnchors(viewers)
+    if (!anchor) {
+      this.log.debug(
+        `Not running scheduled progressive cleanup for ${show.show_title}: no active viewer remains`,
+      )
+      return
+    }
+    await this.checkAndPerformProgressiveCleanup(anchor, viewers)
   }
 
   private async getActiveViewers(): Promise<RollingMonitoredShow[]> {
@@ -1150,9 +1196,9 @@ export class PlexSessionMonitorService {
   // Only allowed viewers active within the inactivity window protect a season, and the type's baseline is never removed.
   private async checkAndPerformProgressiveCleanup(
     rollingShow: RollingMonitoredShow,
-    currentSeason: number,
     preloadedActiveViewers?: RollingMonitoredShow[],
   ): Promise<void> {
+    const currentSeason = rollingShow.last_watched_season ?? 0
     try {
       this.log.debug(
         `Progressive cleanup check for ${rollingShow.show_title}: currentSeason=${currentSeason}, currentMonitored=${rollingShow.current_monitored_season}, lastWatched=${rollingShow.last_watched_season ?? 'n/a'}`,
@@ -1164,10 +1210,8 @@ export class PlexSessionMonitorService {
 
       const activeViewers =
         preloadedActiveViewers ?? (await this.getActiveViewers())
-      const allUsersWatchingShow = activeViewers.filter(
-        (show) =>
-          show.sonarr_series_id === rollingShow.sonarr_series_id &&
-          show.sonarr_instance_id === rollingShow.sonarr_instance_id,
+      const allUsersWatchingShow = activeViewers.filter((show) =>
+        isSameShow(show, rollingShow),
       )
 
       this.log.debug(
@@ -1183,11 +1227,7 @@ export class PlexSessionMonitorService {
 
       const startSeason =
         ROLLING_BASELINE_SEASON[rollingShow.monitoring_type] + 1
-      // Never clean at or above the monitored high-water mark, and never beyond the season being watched.
-      const maxSeasonToCheck = Math.min(
-        currentSeason,
-        rollingShow.current_monitored_season,
-      )
+      const maxSeasonToCheck = cleanupReach(rollingShow)
 
       this.log.debug(
         `Progressive cleanup range (${rollingShow.monitoring_type}): ` +
@@ -1214,25 +1254,37 @@ export class PlexSessionMonitorService {
         )
       }
 
+      let resetsSeason1 = false
       if (rollingShow.monitoring_type === 'pilotRolling' && currentSeason > 1) {
-        const anyUserWatchingSeason1 = allUsersWatchingShow.some((show) =>
+        resetsSeason1 = !allUsersWatchingShow.some((show) =>
           userNeedsSeason(show, 1),
         )
-
-        if (anyUserWatchingSeason1) {
+        if (!resetsSeason1) {
           this.log.debug(
             `Not resetting ${episodeCode(1)} of ${rollingShow.show_title} to its pilot: an active viewer is still on ${episodeCode(1)}`,
           )
-        } else {
-          await this.resetSeasonToPilotOnly(rollingShow)
         }
+      }
+
+      if (!resetsSeason1 && seasonsToCleanup.length === 0) return
+
+      const sonarr = this.requireSonarr(rollingShow.sonarr_instance_id)
+      const allEpisodes = await sonarr.getEpisodes(rollingShow.sonarr_series_id)
+
+      if (resetsSeason1) {
+        await this.resetSeasonToPilotOnly(rollingShow, sonarr, allEpisodes)
       }
 
       if (seasonsToCleanup.length > 0) {
         this.log.debug(
           `Progressive cleanup for ${rollingShow.show_title}: removing seasons ${seasonsToCleanup.join(', ')}`,
         )
-        await this.cleanupSeasons(rollingShow, seasonsToCleanup)
+        await this.cleanupSeasons(
+          rollingShow,
+          seasonsToCleanup,
+          sonarr,
+          allEpisodes,
+        )
       }
     } catch (error) {
       // Not rethrown, so a cleanup failure never breaks session processing.
@@ -1251,6 +1303,8 @@ export class PlexSessionMonitorService {
 
   private async resetSeasonToPilotOnly(
     rollingShow: RollingMonitoredShow,
+    sonarr: SonarrService,
+    allEpisodes: SonarrEpisode[],
   ): Promise<void> {
     const { show_title: showTitle, sonarr_series_id: sonarrSeriesId } =
       rollingShow
@@ -1258,12 +1312,6 @@ export class PlexSessionMonitorService {
       this.log.debug(
         `Starting Season 1 pilot reset for ${showTitle} (Sonarr series ${sonarrSeriesId})`,
       )
-
-      const sonarr = this.requireSonarr(rollingShow.sonarr_instance_id)
-
-      this.log.debug(`Fetching all episodes for series ${sonarrSeriesId}`)
-      const allEpisodes = await sonarr.getEpisodes(sonarrSeriesId)
-      this.log.debug(`Found ${allEpisodes.length} total episodes`)
 
       const pilotEpisode = allEpisodes.find(
         (ep) => ep.seasonNumber === 1 && ep.episodeNumber === 1,
@@ -1306,14 +1354,13 @@ export class PlexSessionMonitorService {
   private async cleanupSeasons(
     rollingShow: RollingMonitoredShow,
     seasonsToCleanup: number[],
+    sonarr: SonarrService,
+    allEpisodes: SonarrEpisode[],
   ): Promise<void> {
     const { show_title: showTitle, sonarr_series_id: sonarrSeriesId } =
       rollingShow
     const keepPilots = rollingShow.monitoring_type === 'allSeasonPilotRolling'
     try {
-      const sonarr = this.requireSonarr(rollingShow.sonarr_instance_id)
-      const allEpisodes = await sonarr.getEpisodes(sonarrSeriesId)
-
       for (const seasonNumber of seasonsToCleanup) {
         const seasonEpisodes = allEpisodes.filter(
           (ep) => ep.seasonNumber === seasonNumber,

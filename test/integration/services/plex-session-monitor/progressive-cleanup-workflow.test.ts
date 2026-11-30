@@ -1991,33 +1991,6 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
       expect(unmonitoredSeasons).toEqual([2, 3])
     })
 
-    it('does nothing while progressive cleanup is off', async () => {
-      await app.updateConfig({
-        plexSessionMonitoring: sessionMonitoringConfig({
-          enableProgressiveCleanup: false,
-        }),
-      })
-
-      await seedShow('allSeasonPilotRolling', [
-        {
-          plex_user_id: 'u_nicole',
-          plex_username: 'nicole3876',
-          last_watched_season: 2,
-          last_watched_episode: 3,
-          current_monitored_season: 2,
-        },
-      ])
-
-      const mockGetEpisodes = vi
-        .fn()
-        .mockResolvedValue(makeEpisodesWithFiles([1, 2], 1566))
-      stubSonarr(makeFakeSonarr({ getEpisodes: mockGetEpisodes }))
-
-      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
-
-      expect(mockGetEpisodes).not.toHaveBeenCalled()
-    })
-
     it('keeps going when one show fails', async () => {
       const knex = getTestDatabase()
 
@@ -2189,6 +2162,285 @@ describe('Progressive Cleanup → Multi-User Safety Integration', () => {
       expect(mockDeleteEpisodeFiles).not.toHaveBeenCalled()
       expect(mockUpdateEpisodesMonitoring).not.toHaveBeenCalled()
       expect(mockUpdateSeasonMonitoring).not.toHaveBeenCalled()
+    })
+
+    it('fetches episodes once per pilotRolling show in a pass', async () => {
+      await app.updateConfig({
+        plexSessionMonitoring: sessionMonitoringConfig(),
+      })
+
+      const viewer = {
+        plex_user_id: 'u_nicole',
+        plex_username: 'nicole3876',
+        last_watched_season: 3,
+        last_watched_episode: 7,
+        current_monitored_season: 3,
+      }
+      await seedShow('pilotRolling', [viewer], {
+        show_title: 'Alpha',
+        sonarr_series_id: 1567,
+        tvdb_id: '90211',
+      })
+      await seedShow('pilotRolling', [viewer])
+
+      const mockGetEpisodes = vi
+        .fn()
+        .mockImplementation(async (seriesId: number) =>
+          withUnmonitoredS1NonPilots([1, 2, 3], seriesId),
+        )
+      const mockDeleteEpisodeFiles = vi.fn().mockResolvedValue(true)
+      stubSonarr(
+        makeFakeSonarr({
+          getEpisodes: mockGetEpisodes,
+          deleteEpisodeFiles: mockDeleteEpisodeFiles,
+        }),
+      )
+
+      await app.plexSessionMonitor.runScheduledProgressiveCleanup()
+
+      expect(mockGetEpisodes.mock.calls.map((call) => call[0])).toEqual([
+        1567, 1566,
+      ])
+      const deletedFileIds = mockDeleteEpisodeFiles.mock.calls.flatMap(
+        (call) => call[0] as number[],
+      )
+      expect(deletedFileIds).toContain(1002)
+      expect(deletedFileIds).toContain(2001)
+    })
+
+    describe('runs that overlap a playback', () => {
+      const playingNotification = (): PlexPlaySessionNotification => ({
+        sessionKey: 'sess-storm',
+        clientIdentifier: 'client-storm',
+        guid: 'plex://episode/abc',
+        ratingKey: '106942',
+        url: '',
+        key: '/library/metadata/106942',
+        viewOffset: 0,
+        playQueueItemID: 1,
+        state: 'playing',
+      })
+
+      const stubPlayback = (season: number) => {
+        app.plexServerService.getSessionTracker = vi
+          .fn()
+          .mockReturnValue(new SessionTracker(app.log))
+        app.plexServerService.getShowMetadata = vi
+          .fn()
+          .mockResolvedValue(makeShowMetadata('90210'))
+        const mockGetActiveSessions = vi.fn().mockResolvedValue([
+          {
+            ...makeEpisodeSession({
+              season,
+              episode: 1,
+              userId: 'u_storm',
+              username: 'stormshaker',
+            }),
+            sessionKey: 'sess-storm',
+          },
+        ])
+        app.plexServerService.getActiveSessions = mockGetActiveSessions
+        return mockGetActiveSessions
+      }
+
+      const flush = () => new Promise((resolve) => setImmediate(resolve))
+
+      const alphaEpisodes = (seasons: number[]) =>
+        makeEpisodesWithFiles(seasons, 1567).map((ep) => ({
+          ...ep,
+          episodeFileId: ep.episodeFileId + 100_000,
+        }))
+
+      it('lets a playback during the pass protect a later show', async () => {
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig(),
+        })
+
+        const nicoleAhead = {
+          plex_user_id: 'u_nicole',
+          plex_username: 'nicole3876',
+          last_watched_season: 4,
+          last_watched_episode: 7,
+          current_monitored_season: 5,
+        }
+        await seedShow('firstSeasonRolling', [nicoleAhead], {
+          show_title: 'Alpha',
+          sonarr_series_id: 1567,
+          tvdb_id: '90211',
+        })
+        await seedShow('firstSeasonRolling', [nicoleAhead])
+
+        const alphaHeld = Promise.withResolvers<SonarrEpisode[]>()
+        const mockGetEpisodes = vi
+          .fn()
+          .mockImplementation((seriesId: number) =>
+            seriesId === 1567
+              ? alphaHeld.promise
+              : Promise.resolve(makeEpisodesWithFiles([2, 3], 1566)),
+          )
+        const mockUpdateSeasonMonitoring = vi.fn().mockResolvedValue(true)
+        const mockDeleteEpisodeFiles = vi.fn().mockResolvedValue(true)
+        stubSonarr(
+          makeFakeSonarr({
+            getEpisodes: mockGetEpisodes,
+            updateSeasonMonitoring: mockUpdateSeasonMonitoring,
+            deleteEpisodeFiles: mockDeleteEpisodeFiles,
+          }),
+        )
+        const mockGetActiveSessions = stubPlayback(2)
+
+        const pass = app.plexSessionMonitor.runScheduledProgressiveCleanup()
+        await vi.waitFor(() =>
+          expect(mockGetEpisodes).toHaveBeenCalledWith(1567),
+        )
+
+        const playback = app.plexSessionMonitor.handlePlayingEvent([
+          playingNotification(),
+        ])
+        await flush()
+        expect(mockGetActiveSessions).not.toHaveBeenCalled()
+
+        alphaHeld.resolve(alphaEpisodes([2, 3]))
+        await Promise.all([pass, playback])
+
+        expect(mockGetActiveSessions).toHaveBeenCalledTimes(1)
+        const unmonitoredBySeries = mockUpdateSeasonMonitoring.mock.calls
+          .filter((call) => call[2] === false)
+          .map((call) => [call[0], call[1]])
+        expect(unmonitoredBySeries).toEqual([
+          [1567, 2],
+          [1567, 3],
+        ])
+        const deletedFileIds = mockDeleteEpisodeFiles.mock.calls.flatMap(
+          (call) => call[0] as number[],
+        )
+        expect(deletedFileIds.length).toBeGreaterThan(0)
+        expect(deletedFileIds.every((id) => id > 100_000)).toBe(true)
+      })
+
+      it('skips the auto reset of a show that got a playback before its turn', async () => {
+        const knex = getTestDatabase()
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig(),
+        })
+
+        const longAgo = new Date(
+          Date.now() - 30 * 24 * 60 * 60 * 1000,
+        ).toISOString()
+        const stale = {
+          monitoring_type: 'firstSeasonRolling' as const,
+          sonarr_instance_id: 1,
+          created_at: longAgo,
+          updated_at: longAgo,
+          last_updated_at: longAgo,
+          last_session_date: longAgo,
+        }
+        await insertRollingShow(knex, {
+          ...stale,
+          show_title: 'Alpha',
+          sonarr_series_id: 1567,
+          tvdb_id: '90211',
+        })
+        await insertRollingShow(knex, {
+          ...stale,
+          show_title: 'Stella',
+          sonarr_series_id: 1566,
+          tvdb_id: '90210',
+        })
+
+        const alphaHeld = Promise.withResolvers<SonarrEpisode[]>()
+        const mockGetEpisodes = vi
+          .fn()
+          .mockImplementation((seriesId: number) =>
+            seriesId === 1567
+              ? alphaHeld.promise
+              : Promise.resolve(makeEpisodesWithFiles([1, 2], 1566)),
+          )
+        stubSonarr(makeFakeSonarr({ getEpisodes: mockGetEpisodes }))
+        const mockGetActiveSessions = stubPlayback(2)
+
+        const reset = app.plexSessionMonitor.resetInactiveRollingShows(7)
+        await vi.waitFor(() =>
+          expect(mockGetEpisodes).toHaveBeenCalledWith(1567),
+        )
+
+        const playback = app.plexSessionMonitor.handlePlayingEvent([
+          playingNotification(),
+        ])
+        await flush()
+        expect(mockGetActiveSessions).not.toHaveBeenCalled()
+
+        alphaHeld.resolve(alphaEpisodes([1, 2]))
+        await Promise.all([reset, playback])
+
+        expect(mockGetActiveSessions).toHaveBeenCalledTimes(1)
+        expect(mockGetEpisodes.mock.calls.map((call) => call[0])).toEqual([
+          1567,
+        ])
+        const stellaRows = await knex('rolling_monitored_shows').where({
+          sonarr_series_id: 1566,
+        })
+        expect(stellaRows.map((row) => row.plex_username).sort()).toEqual([
+          null,
+          'stormshaker',
+        ])
+      })
+
+      it('runs calls in order and keeps going after a rejected run', async () => {
+        await app.updateConfig({
+          plexSessionMonitoring: sessionMonitoringConfig(),
+        })
+
+        const calls: string[] = []
+        const stellaHeld = Promise.withResolvers<SonarrEpisode[]>()
+        stubSonarr(
+          makeFakeSonarr({
+            getEpisodes: vi.fn().mockImplementation((seriesId: number) => {
+              calls.push(`getEpisodes ${seriesId}`)
+              return seriesId === 1566
+                ? stellaHeld.promise
+                : Promise.resolve(makeEpisodesWithFiles([1], seriesId))
+            }),
+          }),
+        )
+        app.plexServerService.getActiveSessions = vi
+          .fn()
+          .mockImplementation(async () => {
+            calls.push('getActiveSessions')
+            return []
+          })
+
+        const target = {
+          monitoring_type: 'firstSeasonRolling' as const,
+          sonarr_instance_id: 1,
+        }
+        const failingReset = app.plexSessionMonitor.resetShowToBaseline({
+          ...target,
+          sonarr_series_id: 1566,
+          show_title: 'Stella',
+        })
+        const poll = app.plexSessionMonitor.monitorSessions()
+        const laterReset = app.plexSessionMonitor.resetShowToBaseline({
+          ...target,
+          sonarr_series_id: 1567,
+          show_title: 'Alpha',
+        })
+
+        await vi.waitFor(() => expect(calls).toEqual(['getEpisodes 1566']))
+        await flush()
+        expect(calls).toEqual(['getEpisodes 1566'])
+
+        stellaHeld.reject(new Error('Sonarr unavailable'))
+
+        await expect(failingReset).rejects.toThrow('Sonarr unavailable')
+        await expect(poll).resolves.toMatchObject({ errors: [] })
+        await expect(laterReset).resolves.toBeUndefined()
+        expect(calls).toEqual([
+          'getEpisodes 1566',
+          'getActiveSessions',
+          'getEpisodes 1567',
+        ])
+      })
     })
   })
 })

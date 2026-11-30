@@ -1,6 +1,7 @@
 import type { RollingMonitoredShow } from '@root/types/plex-session.types.js'
 import {
   collectSeasonsEligibleForCleanup,
+  isSameShow,
   pickCleanupAnchors,
   userNeedsSeason,
 } from '@services/plex-session-monitor/cleanup-predicates.js'
@@ -233,5 +234,15 @@ describe('pickCleanupAnchors', () => {
 
   it('returns nothing for no viewers', () => {
     expect(pickCleanupAnchors([])).toEqual([])
+  })
+})
+
+describe('isSameShow', () => {
+  it('matches on instance and series together', () => {
+    const show = { sonarr_instance_id: 1, sonarr_series_id: 1566 }
+
+    expect(isSameShow(show, { ...show })).toBe(true)
+    expect(isSameShow(show, { ...show, sonarr_instance_id: 2 })).toBe(false)
+    expect(isSameShow(show, { ...show, sonarr_series_id: 9 })).toBe(false)
   })
 })

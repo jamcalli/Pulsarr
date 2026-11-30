@@ -24,14 +24,11 @@ export default fp(
 
     fastify.addHook('onReady', async () => {
       try {
-        let playingChain: Promise<void> = Promise.resolve()
         fastify.plexServerService.onSSE('playing', (notifications) => {
           if (!fastify.config.plexSessionMonitoring?.enabled) return
-          playingChain = playingChain
-            .then(() => service.handlePlayingEvent(notifications))
-            .catch((error) => {
-              fastify.log.error({ error }, 'SSE playing handler failed')
-            })
+          service.handlePlayingEvent(notifications).catch((error) => {
+            fastify.log.error({ error }, 'SSE playing handler failed')
+          })
         })
 
         // A disconnect may have dropped playing events, so poll once to bridge the gap
