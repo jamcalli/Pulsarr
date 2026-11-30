@@ -474,6 +474,61 @@ describe('SonarrService.reactivateInSonarr', () => {
   })
 })
 
+describe('SonarrService.updateSeasonMonitoring', () => {
+  const SERIES: SonarrSeries = {
+    id: 42,
+    title: 'Show',
+    tvdbId: 1,
+    seasons: [
+      { seasonNumber: 1, monitored: true },
+      { seasonNumber: 2, monitored: false },
+    ],
+  }
+  let service: SonarrService
+  let puts: Array<Record<string, unknown>>
+
+  beforeEach(async () => {
+    puts = []
+    service = new SonarrService(
+      createMockLogger(),
+      'http://localhost',
+      3003,
+      {} as FastifyInstance,
+      createArrCaches(new CacheRegistry()),
+    )
+    await service.initialize(INSTANCE)
+    server.use(
+      http.get('http://sonarr.test/api/v3/series/42', () =>
+        HttpResponse.json(SERIES),
+      ),
+      http.put('http://sonarr.test/api/v3/series/42', async ({ request }) => {
+        puts.push((await request.json()) as Record<string, unknown>)
+        return HttpResponse.json(SERIES, { status: 202 })
+      }),
+    )
+  })
+
+  it('sends no write when the season flag already matches', async () => {
+    await service.updateSeasonMonitoring(42, 2, false)
+
+    expect(puts).toEqual([])
+  })
+
+  it('writes the season flag when it differs', async () => {
+    await service.updateSeasonMonitoring(42, 2, true)
+
+    expect(puts).toEqual([
+      {
+        ...SERIES,
+        seasons: [
+          { seasonNumber: 1, monitored: true },
+          { seasonNumber: 2, monitored: true },
+        ],
+      },
+    ])
+  })
+})
+
 describe('SonarrService webhook setup', () => {
   const NOTIFICATION_URL = 'http://sonarr.test/api/v3/notification'
   let service: SonarrService

@@ -555,6 +555,13 @@ export class SonarrService extends ArrService<SonarrInstance, SonarrSeries> {
         throw new Error(`Season ${seasonNumber} not found`)
       }
 
+      if (series.seasons[seasonIndex].monitored === monitored) {
+        this.log.debug(
+          `Series ${seriesId} season ${seasonNumber} is already ${monitored ? 'monitored' : 'unmonitored'}`,
+        )
+        return
+      }
+
       series.seasons[seasonIndex].monitored = monitored
 
       await this.client.put(`series/${seriesId}`, series)
