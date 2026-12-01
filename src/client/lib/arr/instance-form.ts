@@ -29,7 +29,7 @@ export const EXISTING_CONTENT_MODE_LABELS: Record<
 export const EXISTING_CONTENT_MODE_DESCRIPTIONS: Partial<
   Record<components['schemas']['ExistingContentMode'], string>
 > = {
-  dormant: 'Unmonitored and missing its files',
+  dormant: 'Unmonitored and missing files',
   unmonitored: 'Unmonitored, with or without files',
 }
 
