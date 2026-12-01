@@ -1,4 +1,5 @@
 import { ARR_API_KEY_PLACEHOLDER } from '@root/schemas/common/arr-placeholder.js'
+import type { ReactivatingMode } from '@root/schemas/common/existing-content-mode.schema.js'
 import type {
   ArrQualityProfile,
   ArrRootFolder,
@@ -67,6 +68,11 @@ export interface ArrLibraryResource {
   tmdbId?: number
 }
 
+type ArrSearchCommand =
+  | { name: 'MissingEpisodeSearch'; seriesId: number; monitored: true }
+  | { name: 'SeriesSearch'; seriesId: number }
+  | { name: 'MoviesSearch'; movieIds: number[] }
+
 export abstract class ArrService<
   TInstance extends ArrInstanceRow,
   TResource extends ArrLibraryResource,
@@ -104,6 +110,12 @@ export abstract class ArrService<
 
   /** Maps the instance row onto the product's own add and routing defaults. */
   protected abstract applyInstance(instance: TInstance): void
+
+  /** True when the entry is unmonitored, and in dormant mode also missing content, so the mode lets a new request reactivate it. */
+  abstract isDormant(
+    resource: TResource,
+    mode: ReactivatingMode,
+  ): Promise<boolean>
 
   /** Throws until initialize has set the instance credentials. */
   get client(): ArrClient {
@@ -263,6 +275,23 @@ export abstract class ArrService<
         serviceName: appName,
         error: errorMessage(err),
       }
+    }
+  }
+
+  /** Resolves false instead of throwing, so a failed search never fails a monitoring write that already landed. */
+  protected async searchBestEffort(
+    title: string,
+    command: ArrSearchCommand,
+  ): Promise<boolean> {
+    try {
+      await this.client.post('command', command)
+      return true
+    } catch (error) {
+      this.log.warn(
+        { error, title, ...command },
+        `${this.product.appName} search for ${title} failed after reactivating it`,
+      )
+      return false
     }
   }
 

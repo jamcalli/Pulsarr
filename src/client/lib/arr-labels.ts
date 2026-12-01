@@ -38,11 +38,18 @@ export function seasonMonitoringLabel(value: string): string {
   return SEASON_MONITORING_OPTION_LABELS.get(value) ?? value
 }
 
+const ROLLING_LOCK_REASON = 'Needs session monitoring'
+
 /** Rolling modes stay disabled until Plex session monitoring is on, and a stored value outside the list is kept as a raw option. */
 export function seasonMonitoringOptions(
   stored: string | null,
   rollingEnabled: boolean,
-): Array<{ value: string; label: string; disabled?: boolean }> {
+): Array<{
+  value: string
+  label: string
+  description?: string
+  disabled?: boolean
+}> {
   return withStoredOption(
     [
       ...SONARR_UI_MONITOR_OPTIONS.map((value) => ({
@@ -52,7 +59,10 @@ export function seasonMonitoringOptions(
       ...SONARR_ROLLING_MONITOR_OPTIONS.map((value) => ({
         value,
         label: SEASON_MONITORING_LABELS[value],
-        disabled: !rollingEnabled,
+        ...(!rollingEnabled && {
+          disabled: true,
+          description: ROLLING_LOCK_REASON,
+        }),
       })),
     ],
     stored,

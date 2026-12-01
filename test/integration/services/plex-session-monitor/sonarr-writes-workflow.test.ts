@@ -699,13 +699,67 @@ describe('Session monitoring Sonarr writes', () => {
       `)
     })
 
-    it('pilotRolling keeps season 1 files when only the pilot is already monitored', async () => {
+    it('pilotRolling deletes unmonitored season 1 files when only the pilot is monitored', async () => {
       await seedShow('pilotRolling', {
         last_watched_season: 2,
         last_watched_episode: 3,
         current_monitored_season: 3,
       })
       useSonarr(makeEpisodes({ S1E2: { monitored: false } }))
+      usePlexSession(3, 1)
+
+      await app.plexSessionMonitor.monitorSessions()
+
+      expect(writes).toMatchInlineSnapshot(`
+        [
+          [
+            "deleteEpisodeFiles",
+            [
+              1002,
+              1003,
+            ],
+          ],
+          [
+            "deleteEpisodeFiles",
+            [
+              2001,
+            ],
+          ],
+          [
+            "updateEpisodesMonitoring",
+            [
+              {
+                "id": 201,
+                "monitored": false,
+              },
+              {
+                "id": 202,
+                "monitored": false,
+              },
+            ],
+          ],
+          [
+            "updateSeasonMonitoring",
+            1566,
+            2,
+            false,
+          ],
+        ]
+      `)
+    })
+
+    it('pilotRolling leaves season 1 alone when only the pilot is monitored and no non-pilot files remain', async () => {
+      await seedShow('pilotRolling', {
+        last_watched_season: 2,
+        last_watched_episode: 3,
+        current_monitored_season: 3,
+      })
+      useSonarr(
+        makeEpisodes({
+          S1E2: { monitored: false, hasFile: false },
+          S1E3: { hasFile: false },
+        }),
+      )
       usePlexSession(3, 1)
 
       await app.plexSessionMonitor.monitorSessions()

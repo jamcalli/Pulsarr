@@ -22,3 +22,38 @@ export function collectSeasonsEligibleForCleanup(
   }
   return seasons
 }
+
+/** Exclusive upper bound of the seasons cleanup may touch for this viewer. */
+export function cleanupReach(viewer: RollingMonitoredShow): number {
+  return Math.min(
+    viewer.last_watched_season ?? 0,
+    viewer.current_monitored_season,
+  )
+}
+
+type ShowIdentity = Pick<
+  RollingMonitoredShow,
+  'sonarr_instance_id' | 'sonarr_series_id'
+>
+
+export function isSameShow(a: ShowIdentity, b: ShowIdentity): boolean {
+  return (
+    a.sonarr_instance_id === b.sonarr_instance_id &&
+    a.sonarr_series_id === b.sonarr_series_id
+  )
+}
+
+/** Picks one anchor row per show (instance + series), choosing the active viewer furthest ahead within their monitored mark. */
+export function pickCleanupAnchors(
+  activeViewers: RollingMonitoredShow[],
+): RollingMonitoredShow[] {
+  const anchors = new Map<string, RollingMonitoredShow>()
+  for (const viewer of activeViewers) {
+    const key = `${viewer.sonarr_instance_id}:${viewer.sonarr_series_id}`
+    const current = anchors.get(key)
+    if (!current || cleanupReach(viewer) > cleanupReach(current)) {
+      anchors.set(key, viewer)
+    }
+  }
+  return [...anchors.values()]
+}

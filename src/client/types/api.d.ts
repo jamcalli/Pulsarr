@@ -3663,6 +3663,7 @@ export interface components {
             discordWebhookUrl?: string;
             discordBotToken?: string;
             discordClientId?: string;
+            appriseUrl?: string | "";
             systemAppriseUrl?: string;
             appriseEmailSender?: string;
             publicContentNotifications?: {
@@ -3902,6 +3903,11 @@ export interface components {
             /** @enum {string} */
             contentType?: "radarr" | "sonarr" | "both";
         };
+        /**
+         * @description What a new watchlist request does when the item is already in the instance
+         * @enum {string}
+         */
+        ExistingContentMode: "off" | "dormant" | "unmonitored";
         /** @description A genre with the number of watchlist items tagged with it */
         GenreStat: {
             genre: string;
@@ -3942,65 +3948,75 @@ export interface components {
          * @enum {string}
          */
         InstanceType: "radarr" | "sonarr";
+        /** @description Cron expression of a cron job */
+        JobCronConfig: {
+            expression: string;
+        };
+        /** @description Cron expression of a cron job, checked by the cron parser */
+        JobCronConfigPayload: {
+            expression: string;
+        };
+        /** @description Time units between runs of an interval job */
+        JobIntervalConfig: {
+            days?: number;
+            hours?: number;
+            minutes?: number;
+            seconds?: number;
+        };
+        /** @description Time units between runs of an interval job, 7 days at most */
+        JobIntervalConfigPayload: {
+            days?: number;
+            hours?: number;
+            minutes?: number;
+            seconds?: number;
+        };
+        /** @description One past or upcoming run of a job */
+        JobRunInfo: {
+            time: string;
+            /** @enum {string} */
+            status: "completed" | "failed" | "pending";
+            error?: string;
+            estimated?: boolean;
+        };
+        /** @description New timing or enabled state for a scheduled job */
+        JobScheduleUpdatePayload: {
+            enabled?: boolean;
+            /** @constant */
+            type: "interval";
+            config?: components["schemas"]["JobIntervalConfigPayload"];
+        } | {
+            enabled?: boolean;
+            /** @constant */
+            type: "cron";
+            config?: components["schemas"]["JobCronConfigPayload"];
+        };
         /** @description A scheduled job and its run state */
         JobStatus: {
             id: number;
             name: string;
-            /** @constant */
-            type: "interval";
-            config: {
-                days?: number;
-                hours?: number;
-                minutes?: number;
-                seconds?: number;
-                runImmediately?: boolean;
-            };
             enabled: boolean;
-            last_run: {
-                time: string;
-                /** @enum {string} */
-                status: "completed" | "failed" | "pending";
-                error?: string;
-                estimated?: boolean;
-            } | null;
-            next_run: {
-                time: string;
-                /** @enum {string} */
-                status: "completed" | "failed" | "pending";
-                error?: string;
-                estimated?: boolean;
-            } | null;
+            last_run: components["schemas"]["JobRunInfo"] | null;
+            next_run: components["schemas"]["JobRunInfo"] | null;
             created_at: string;
             updated_at: string;
             /** @description True while a run of the job is in progress */
             running: boolean;
+            /** @constant */
+            type: "interval";
+            config: components["schemas"]["JobIntervalConfig"];
         } | {
             id: number;
             name: string;
-            /** @constant */
-            type: "cron";
-            config: {
-                expression: string;
-            };
             enabled: boolean;
-            last_run: {
-                time: string;
-                /** @enum {string} */
-                status: "completed" | "failed" | "pending";
-                error?: string;
-                estimated?: boolean;
-            } | null;
-            next_run: {
-                time: string;
-                /** @enum {string} */
-                status: "completed" | "failed" | "pending";
-                error?: string;
-                estimated?: boolean;
-            } | null;
+            last_run: components["schemas"]["JobRunInfo"] | null;
+            next_run: components["schemas"]["JobRunInfo"] | null;
             created_at: string;
             updated_at: string;
             /** @description True while a run of the job is in progress */
             running: boolean;
+            /** @constant */
+            type: "cron";
+            config: components["schemas"]["JobCronConfig"];
         };
         /**
          * @description Exclude Maintainerr-handled media for its current watchlisters, or globally for every user
@@ -4269,6 +4285,8 @@ export interface components {
             bypassIgnored: boolean;
             /** @default true */
             searchOnAdd: boolean;
+            /** @default off */
+            existingContentMode: components["schemas"]["ExistingContentMode"];
             /** @default released */
             minimumAvailability: components["schemas"]["RadarrMinimumAvailability"];
             /** @default movieOnly */
@@ -4299,6 +4317,8 @@ export interface components {
             bypassIgnored?: boolean;
             /** @default true */
             searchOnAdd?: boolean;
+            /** @default off */
+            existingContentMode?: components["schemas"]["ExistingContentMode"];
             /** @default released */
             minimumAvailability?: components["schemas"]["RadarrMinimumAvailability"];
             /** @default movieOnly */
@@ -4320,6 +4340,7 @@ export interface components {
             rootFolder?: string | null;
             bypassIgnored?: boolean;
             searchOnAdd?: boolean;
+            existingContentMode?: components["schemas"]["ExistingContentMode"];
             minimumAvailability?: components["schemas"]["RadarrMinimumAvailability"];
             monitor?: components["schemas"]["RadarrMonitor"];
             tags?: string[];
@@ -4715,6 +4736,8 @@ export interface components {
             monitorNewItems: components["schemas"]["SonarrMonitorNewItems"];
             /** @default true */
             searchOnAdd: boolean;
+            /** @default off */
+            existingContentMode: components["schemas"]["ExistingContentMode"];
             /** @default false */
             createSeasonFolders: boolean;
             /** @default [] */
@@ -4749,6 +4772,8 @@ export interface components {
             monitorNewItems?: components["schemas"]["SonarrMonitorNewItems"];
             /** @default true */
             searchOnAdd?: boolean;
+            /** @default off */
+            existingContentMode?: components["schemas"]["ExistingContentMode"];
             /** @default false */
             createSeasonFolders?: boolean;
             /** @default [] */
@@ -4772,6 +4797,7 @@ export interface components {
             seasonMonitoring?: components["schemas"]["SonarrSeasonMonitoringValue"];
             monitorNewItems?: components["schemas"]["SonarrMonitorNewItems"];
             searchOnAdd?: boolean;
+            existingContentMode?: components["schemas"]["ExistingContentMode"];
             createSeasonFolders?: boolean;
             tags?: string[];
             isDefault?: boolean;
@@ -4830,6 +4856,12 @@ export interface components {
             min_days: number;
             max_days: number;
             count: number;
+        };
+        /** @description Outcome flag with a human-readable message */
+        SuccessMessage: {
+            success: boolean;
+            /** @description Human-readable result message */
+            message: string;
         };
         /** @description Result of a full label sync. Pending counts items not in Plex yet. */
         SyncPlexLabelsResponse: {
@@ -9892,27 +9924,10 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description New timing or enabled state for a scheduled job */
         requestBody: {
             content: {
-                "application/json": {
-                    /** @constant */
-                    type: "interval";
-                    config?: {
-                        days?: number;
-                        hours?: number;
-                        minutes?: number;
-                        seconds?: number;
-                        runImmediately?: boolean;
-                    };
-                    enabled?: boolean;
-                } | {
-                    /** @constant */
-                    type: "cron";
-                    config?: {
-                        expression: string;
-                    };
-                    enabled?: boolean;
-                };
+                "application/json": components["schemas"]["JobScheduleUpdatePayload"];
             };
         };
         responses: {
@@ -9922,10 +9937,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        success: boolean;
-                        message: string;
-                    };
+                    "application/json": components["schemas"]["SuccessMessage"];
+                };
+            };
+            /** @description Default Response */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Default Response */
@@ -9974,14 +9995,20 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        success: boolean;
-                        message: string;
-                    };
+                    "application/json": components["schemas"]["SuccessMessage"];
                 };
             };
             /** @description Default Response */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Default Response */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

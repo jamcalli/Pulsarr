@@ -79,6 +79,18 @@ describe('seasonMonitoringOptions', () => {
     expect(disabled).toEqual(ROLLING_OPTIONS.map(([value]) => value))
   })
 
+  it('explains each disabled rolling mode and nothing else', () => {
+    const off = seasonMonitoringOptions('all', false)
+    expect(
+      off.filter((option) => 'description' in option).map(({ value }) => value),
+    ).toEqual(ROLLING_OPTIONS.map(([value]) => value))
+    expect(
+      seasonMonitoringOptions('all', true).some(
+        (option) => 'description' in option,
+      ),
+    ).toBe(false)
+  })
+
   it.each(['latestSeason', 'skip', 'firstseason'])(
     'keeps a stored %s as an extra raw option',
     (stored) => {
