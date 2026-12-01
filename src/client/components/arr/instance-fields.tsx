@@ -19,6 +19,7 @@ import { withFieldGroup } from '@/lib/form'
 interface SelectOption {
   value: string
   label: string
+  description?: string
   disabled?: boolean
 }
 

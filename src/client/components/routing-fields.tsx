@@ -24,6 +24,7 @@ export type RoutingFieldValues = Omit<
 interface SelectOption {
   value: string
   label: string
+  description?: string
   disabled?: boolean
 }
 
@@ -31,8 +32,8 @@ const INHERIT_LABEL = 'Use instance default'
 
 function withInherit<T extends string | boolean>(
   inherit: boolean,
-  options: ReadonlyArray<{ value: T; label: string; disabled?: boolean }>,
-): Array<{ value: T | null; label: string; disabled?: boolean }> {
+  options: ReadonlyArray<Omit<SelectOption, 'value'> & { value: T }>,
+): Array<Omit<SelectOption, 'value'> & { value: T | null }> {
   return inherit
     ? [{ value: null, label: INHERIT_LABEL }, ...options]
     : [...options]
