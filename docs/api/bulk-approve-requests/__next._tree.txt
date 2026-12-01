@@ -1,6 +1,6 @@
-:HL["/Pulsarr/_next/static/chunks/38nahee55dr_i.css","style"]
+:HL["/Pulsarr/_next/static/chunks/1h4qz4ps41tf0.css","style"]
 :HC["/",""]
 3:[["children",{"s":"__PAGE__","h":160}]]
 2:[["children",{"s":{"n":"slug","t":"c","k":"api/bulk-approve-requests","s":[]},"h":65632,"c":"$Q3"}]]
 1:[["children",{"s":"docs","h":131168,"c":"$Q2"}]]
-0:{"b":"IK1ePygMeExQojD6CePHg","t":{"t":{"s":"","h":131152,"c":"$Q1"}}}
+0:{"b":"QOqg8U0EJ31nIcC_ZlJNJ","t":{"t":{"s":"","h":131152,"c":"$Q1"}}}

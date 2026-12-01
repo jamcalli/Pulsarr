@@ -14,7 +14,7 @@ Plex mobile notifications need Plex Pass on the server, and users need notificat
 
 ## Apprise shows as not reachable [#apprise-shows-as-not-reachable]
 
-Pulsarr checks the Apprise server only while it starts. Start Apprise first, or restart Pulsarr once Apprise is up. In the same Compose file, `appriseUrl` uses the container name and port, for example `http://apprise:8000`.
+Pulsarr keeps checking the Apprise server until it answers, then turns Apprise on. Set the address in the environment or under **Server URL** on **Notifications** > **Apprise**. In the same Compose file, `appriseUrl` uses the container name and port, for example `http://apprise:8000`.
 
 ## A webhook doesn't fire or its test fails [#a-webhook-doesnt-fire-or-its-test-fails]
 
@@ -39,6 +39,8 @@ The request reached Pulsarr from a different origin than the page. Either the re
 ## Sign-in never prompts or rate limits trip behind a reverse proxy [#sign-in-never-prompts-or-rate-limits-trip-behind-a-reverse-proxy]
 
 The proxy isn't sending `X-Forwarded-For`, so every visitor shares the proxy's address. See [Reverse proxy](/installation/environment-variables#reverse-proxy).
+
+Behind Cloudflare with Traefik or Caddy, visitors share the Cloudflare address instead. Add Cloudflare's ranges to [`trustedProxies`](/installation/environment-variables#security).
 
 ## The PostgreSQL migration fails [#the-postgresql-migration-fails]
 
