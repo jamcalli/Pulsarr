@@ -137,9 +137,14 @@ export class SonarrManagerService extends ArrManager<
       route,
       extractTvdbId(item.guids),
       () => route.service.addToSonarr(item, ...overrides),
-      (existing) => {
+      (existing, mode) => {
         reactivated = true
-        return route.service.reactivateInSonarr(existing, item, ...overrides)
+        return route.service.reactivateInSonarr(
+          existing,
+          item,
+          mode,
+          ...overrides,
+        )
       },
     )
     if (rolling || reactivated) {

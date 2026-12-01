@@ -236,7 +236,12 @@ describe('isDormantSeries', () => {
 
   it('is dormant when unmonitored with no files', () => {
     expect(
-      isDormantSeries({ monitored: false }, [episode({}), episode({})], NOW),
+      isDormantSeries(
+        { monitored: false },
+        [episode({}), episode({})],
+        'dormant',
+        NOW,
+      ),
     ).toBe(true)
   })
 
@@ -245,13 +250,14 @@ describe('isDormantSeries', () => {
       isDormantSeries(
         { monitored: false },
         [episode({ hasFile: true }), episode({ hasFile: true })],
+        'dormant',
         NOW,
       ),
     ).toBe(false)
   })
 
   it('is not dormant when the series is monitored and has no episodes', () => {
-    expect(isDormantSeries({ monitored: true }, [], NOW)).toBe(false)
+    expect(isDormantSeries({ monitored: true }, [], 'dormant', NOW)).toBe(false)
   })
 
   it('is dormant when nothing is monitored and an aired episode is missing beside files', () => {
@@ -259,6 +265,7 @@ describe('isDormantSeries', () => {
       isDormantSeries(
         { monitored: true },
         [episode({ hasFile: true }), episode({})],
+        'dormant',
         NOW,
       ),
     ).toBe(true)
@@ -269,6 +276,7 @@ describe('isDormantSeries', () => {
       isDormantSeries(
         { monitored: false },
         [episode({ hasFile: true }), episode({ airDateUtc: UPCOMING })],
+        'dormant',
         NOW,
       ),
     ).toBe(false)
@@ -279,6 +287,7 @@ describe('isDormantSeries', () => {
       isDormantSeries(
         { monitored: false },
         [episode({ hasFile: true }), episode({ seasonNumber: 0 })],
+        'dormant',
         NOW,
       ),
     ).toBe(false)
@@ -289,9 +298,40 @@ describe('isDormantSeries', () => {
       isDormantSeries(
         { monitored: true },
         [episode({ monitored: true }), episode({})],
+        'dormant',
         NOW,
       ),
     ).toBe(false)
+  })
+
+  it('qualifies a complete unmonitored show only in unmonitored mode', () => {
+    const complete = [episode({ hasFile: true }), episode({ hasFile: true })]
+    expect(
+      isDormantSeries({ monitored: false }, complete, 'dormant', NOW),
+    ).toBe(false)
+    expect(
+      isDormantSeries({ monitored: false }, complete, 'unmonitored', NOW),
+    ).toBe(true)
+  })
+
+  it('qualifies an unmonitored show with no files in unmonitored mode', () => {
+    expect(
+      isDormantSeries({ monitored: false }, [episode({})], 'unmonitored', NOW),
+    ).toBe(true)
+  })
+
+  it('never qualifies a show with anything monitored in unmonitored mode', () => {
+    expect(
+      isDormantSeries(
+        { monitored: true },
+        [episode({ monitored: true, hasFile: true }), episode({})],
+        'unmonitored',
+        NOW,
+      ),
+    ).toBe(false)
+    expect(isDormantSeries({ monitored: true }, [], 'unmonitored', NOW)).toBe(
+      false,
+    )
   })
 })
 
@@ -366,6 +406,7 @@ describe('SonarrService.reactivateInSonarr', () => {
     const applied = await service.reactivateInSonarr(
       EXISTING,
       { title: 'Show', type: 'show', guids: ['tvdb:1'] },
+      'dormant',
       '/tv',
       3,
       undefined,
@@ -413,6 +454,7 @@ describe('SonarrService.reactivateInSonarr', () => {
     await service.reactivateInSonarr(
       { ...EXISTING, statistics: { episodeFileCount: 4 } },
       { title: 'Show', type: 'show', guids: ['tvdb:1'] },
+      'dormant',
       '/tv',
     )
 
@@ -423,6 +465,7 @@ describe('SonarrService.reactivateInSonarr', () => {
     await service.reactivateInSonarr(
       EXISTING,
       { title: 'Show', type: 'show', guids: ['tvdb:1'] },
+      'dormant',
       undefined,
       undefined,
       undefined,
@@ -445,6 +488,7 @@ describe('SonarrService.reactivateInSonarr', () => {
     const applied = await service.reactivateInSonarr(
       EXISTING,
       { title: 'Show', type: 'show', guids: ['tvdb:1'] },
+      'dormant',
       '/tv',
     )
 
@@ -466,11 +510,29 @@ describe('SonarrService.reactivateInSonarr', () => {
       service.reactivateInSonarr(
         EXISTING,
         { title: 'Show', type: 'show', guids: ['tvdb:1'] },
+        'dormant',
         '/tv',
       ),
     ).rejects.toThrow()
     expect(requests.map((request) => request.path)).toEqual(['series/editor'])
     expect(requests[0].body).not.toHaveProperty('monitored')
+  })
+
+  it('searches the whole series in unmonitored mode', async () => {
+    await service.reactivateInSonarr(
+      { ...EXISTING, statistics: { episodeFileCount: 4 } },
+      { title: 'Show', type: 'show', guids: ['tvdb:1'] },
+      'unmonitored',
+      '/tv',
+      undefined,
+      undefined,
+      true,
+    )
+
+    expect(requests.at(-1)).toEqual({
+      path: 'command',
+      body: { name: 'SeriesSearch', seriesId: 42 },
+    })
   })
 })
 

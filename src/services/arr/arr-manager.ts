@@ -1,5 +1,8 @@
 import { ARR_API_KEY_PLACEHOLDER } from '@root/schemas/common/arr-placeholder.js'
-import type { ExistingContentMode } from '@root/schemas/common/existing-content-mode.schema.js'
+import type {
+  ExistingContentMode,
+  ReactivatingMode,
+} from '@root/schemas/common/existing-content-mode.schema.js'
 import type { ArrWebhookResult } from '@root/schemas/config/config.schema.js'
 import {
   type ConnectionTestResult,
@@ -88,8 +91,8 @@ export interface ArrRoute<
   qualityProfileId: number | undefined
   tags: string[]
   searchOnAdd: boolean
-  /** The add may update an existing entry that is unmonitored and missing content. */
-  reactivateDormant: boolean
+  /** The mode an existing entry must qualify under for the add to update it, or null when the add never updates one. */
+  reactivationMode: ReactivatingMode | null
 }
 
 export interface ArrRouted<TApplied> {
@@ -361,8 +364,10 @@ export abstract class ArrManager<
             : parseQualityProfileId(qualityProfileSource),
         tags: [...new Set(settings.tags ?? instance.tags ?? [])],
         searchOnAdd: settings.searchOnAdd ?? instance.searchOnAdd ?? true,
-        reactivateDormant:
-          !syncing && instance.existingContentMode === 'dormant',
+        reactivationMode:
+          syncing || instance.existingContentMode === 'off'
+            ? null
+            : instance.existingContentMode,
       })
 
       await this.fastify.db.updateWatchlistItem(userId, key, {
@@ -392,36 +397,41 @@ export abstract class ArrManager<
     }
   }
 
-  /** Rethrows the add's error unless it is the arr's already-added error on a reactivating route and the stored entry is dormant. */
+  /** Rethrows the add's error unless it is the arr's already-added error on a reactivating route and the stored entry qualifies under its mode. */
   protected async addOrReactivate<TAdded>(
     route: ArrRoute<TInstance, TService, TItem, TSettings>,
     externalId: number,
     add: () => Promise<TAdded>,
-    reactivate: (existing: TResource) => Promise<TAdded>,
+    reactivate: (
+      existing: TResource,
+      mode: ReactivatingMode,
+    ) => Promise<TAdded>,
   ): Promise<TAdded> {
     try {
       return await add()
     } catch (error) {
-      if (!route.reactivateDormant || !isArrAlreadyAddedError(error)) {
+      const mode = route.reactivationMode
+      if (mode === null || !isArrAlreadyAddedError(error)) throw error
+      const existing = await route.service.findInLibrary(externalId)
+      if (!existing || !(await route.service.isDormant(existing, mode))) {
         throw error
       }
-      const existing = await route.service.findInLibrary(externalId)
-      if (!existing || !(await route.service.isDormant(existing))) throw error
-      return await reactivate(existing)
+      return await reactivate(existing, mode)
     }
   }
 
-  /** False unless the instance reactivates dormant content and holds this item unmonitored and missing, and a failed lookup rejects. */
+  /** False unless the instance reactivates existing content and holds this item in a state its mode qualifies, and a failed lookup rejects. */
   async hasDormantCopy(
     instanceId: number,
     externalId: number,
   ): Promise<boolean> {
     const instance = await this.store.get(instanceId)
-    if (instance?.existingContentMode !== 'dormant') return false
+    if (!instance || instance.existingContentMode === 'off') return false
+    const mode = instance.existingContentMode
     const service = this.services.get(instanceId)
     if (!service) return false
     const existing = await service.findInLibrary(externalId)
-    return existing !== undefined && (await service.isDormant(existing))
+    return existing !== undefined && (await service.isDormant(existing, mode))
   }
 
   /** The shared half of what a route applied, read back from the arr, with only the tags the route sent. */

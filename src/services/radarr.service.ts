@@ -1,3 +1,4 @@
+import type { ReactivatingMode } from '@root/schemas/common/existing-content-mode.schema.js'
 import type {
   MinimumAvailability,
   RadarrMonitorType,
@@ -61,9 +62,15 @@ interface RadarrAddSettings {
   monitored: boolean
 }
 
-/** Unmonitored with no file, so nothing in Radarr will ever deliver it. */
-export function isDormantMovie(movie: RadarrMovie): boolean {
-  return movie.monitored === false && movie.hasFile === false
+/** Unmonitored, and in dormant mode also without a file. */
+export function isDormantMovie(
+  movie: RadarrMovie,
+  mode: ReactivatingMode,
+): boolean {
+  return (
+    movie.monitored === false &&
+    (mode === 'unmonitored' || movie.hasFile === false)
+  )
 }
 
 export class RadarrService extends ArrService<RadarrInstance, RadarrMovie> {
@@ -91,8 +98,8 @@ export class RadarrService extends ArrService<RadarrInstance, RadarrMovie> {
     }
   }
 
-  isDormant(movie: RadarrMovie): Promise<boolean> {
-    return Promise.resolve(isDormantMovie(movie))
+  isDormant(movie: RadarrMovie, mode: ReactivatingMode): Promise<boolean> {
+    return Promise.resolve(isDormantMovie(movie, mode))
   }
 
   private get radarrConfig(): RadarrConfiguration {
@@ -310,7 +317,7 @@ export class RadarrService extends ArrService<RadarrInstance, RadarrMovie> {
     }
   }
 
-  /** Writes a new add's settings onto an existing movie and searches it, and the movieAndCollection option monitors the movie only. */
+  /** Writes a new add's settings onto an existing movie and searches it, keeping the root folder unless it reports no file, and the movieAndCollection option monitors the movie only. */
   async reactivateInRadarr(
     existing: RadarrMovie,
     item: Item,
@@ -326,7 +333,7 @@ export class RadarrService extends ArrService<RadarrInstance, RadarrMovie> {
       monitored: settings.monitored,
       ...(qualityProfileId !== undefined && { qualityProfileId }),
       minimumAvailability: settings.minimumAvailability,
-      rootFolderPath,
+      ...(existing.hasFile === false && { rootFolderPath }),
       moveFiles: false,
       ...(tags.length > 0 && { tags: tags.map(Number), applyTags: 'add' }),
     })
@@ -347,7 +354,7 @@ export class RadarrService extends ArrService<RadarrInstance, RadarrMovie> {
         title: item.title,
         movieId,
         qualityProfileId,
-        rootFolder: rootFolderPath,
+        rootFolder: stored.rootFolderPath ?? rootFolderPath,
         minimumAvailability: settings.minimumAvailability,
         monitored: settings.monitored,
         searched,

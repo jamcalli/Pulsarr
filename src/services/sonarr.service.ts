@@ -1,3 +1,4 @@
+import type { ReactivatingMode } from '@root/schemas/common/existing-content-mode.schema.js'
 import type { SonarrSeriesType } from '@root/schemas/sonarr/series-type.schema.js'
 import {
   type ArrQualityProfile,
@@ -60,18 +61,20 @@ interface SonarrAddSettings {
   seasonFolder: boolean | undefined
 }
 
-/** Nothing monitored, and either no file at all or an aired regular episode without one, so nothing in Sonarr will deliver it. */
+/** Nothing monitored, and in dormant mode also either no file at all or an aired regular episode without one. */
 export function isDormantSeries(
   series: Pick<SonarrSeries, 'monitored'>,
   episodes: ReadonlyArray<
     Pick<SonarrEpisode, 'monitored' | 'hasFile' | 'seasonNumber' | 'airDateUtc'>
   >,
+  mode: ReactivatingMode,
   now: number = Date.now(),
 ): boolean {
   const nothingMonitored =
     series.monitored === false ||
     (episodes.length > 0 && episodes.every((episode) => !episode.monitored))
   if (!nothingMonitored) return false
+  if (mode === 'unmonitored') return true
   const hasFiles = episodes.some((episode) => episode.hasFile)
   const missingAired = episodes.some(
     (episode) =>
@@ -110,8 +113,11 @@ export class SonarrService extends ArrService<SonarrInstance, SonarrSeries> {
     }
   }
 
-  async isDormant(series: SonarrSeries): Promise<boolean> {
-    return isDormantSeries(series, await this.getEpisodes(series.id))
+  async isDormant(
+    series: SonarrSeries,
+    mode: ReactivatingMode,
+  ): Promise<boolean> {
+    return isDormantSeries(series, await this.getEpisodes(series.id), mode)
   }
 
   private get sonarrConfig(): SonarrConfiguration {
@@ -357,10 +363,11 @@ export class SonarrService extends ArrService<SonarrInstance, SonarrSeries> {
     }
   }
 
-  /** Writes a new add's settings and monitor preset onto an existing series and searches it, keeping the root folder when it has files. */
+  /** Writes a new add's settings and monitor preset onto an existing series, keeps the root folder when it has files, and searches missing episodes in dormant mode or the whole series in unmonitored mode. */
   async reactivateInSonarr(
     existing: SonarrSeries,
     item: Item,
+    mode: ReactivatingMode,
     ...overrides: SonarrAddOverrides
   ): Promise<ArrAddedSettings & { seriesId: number }> {
     const settings = await this.resolveAddSettings(...overrides)
@@ -390,11 +397,12 @@ export class SonarrService extends ArrService<SonarrInstance, SonarrSeries> {
     })
     const searched =
       settings.shouldSearch &&
-      (await this.searchBestEffort(item.title, {
-        name: 'MissingEpisodeSearch',
-        seriesId,
-        monitored: true,
-      }))
+      (await this.searchBestEffort(
+        item.title,
+        mode === 'unmonitored'
+          ? { name: 'SeriesSearch', seriesId }
+          : { name: 'MissingEpisodeSearch', seriesId, monitored: true },
+      ))
 
     const stored =
       edited?.find((series) => series.id === seriesId) ??

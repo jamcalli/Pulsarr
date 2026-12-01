@@ -93,6 +93,13 @@ describe('dropDormantMatches', () => {
     expect(hasDormantCopy).toHaveBeenCalledWith(1, 100)
   })
 
+  it('counts an instance in unmonitored mode as reactivating', async () => {
+    modes = { 1: 'unmonitored', 2: 'off' }
+
+    expect(await sync(watchlistItem('pending'), copyOn(1))).toEqual([])
+    expect(hasDormantCopy).toHaveBeenCalledWith(1, 100)
+  })
+
   it('upgrades a pending row from a healthy copy', async () => {
     dormantOn.clear()
 

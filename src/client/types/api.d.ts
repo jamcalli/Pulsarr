@@ -3907,7 +3907,7 @@ export interface components {
          * @description What a new watchlist request does when the item is already in the instance
          * @enum {string}
          */
-        ExistingContentMode: "off" | "dormant";
+        ExistingContentMode: "off" | "dormant" | "unmonitored";
         /** @description A genre with the number of watchlist items tagged with it */
         GenreStat: {
             genre: string;
