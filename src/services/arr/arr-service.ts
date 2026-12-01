@@ -1,4 +1,5 @@
 import { ARR_API_KEY_PLACEHOLDER } from '@root/schemas/common/arr-placeholder.js'
+import type { ReactivatingMode } from '@root/schemas/common/existing-content-mode.schema.js'
 import type {
   ArrQualityProfile,
   ArrRootFolder,
@@ -69,6 +70,7 @@ export interface ArrLibraryResource {
 
 type ArrSearchCommand =
   | { name: 'MissingEpisodeSearch'; seriesId: number; monitored: true }
+  | { name: 'SeriesSearch'; seriesId: number }
   | { name: 'MoviesSearch'; movieIds: number[] }
 
 export abstract class ArrService<
@@ -109,8 +111,11 @@ export abstract class ArrService<
   /** Maps the instance row onto the product's own add and routing defaults. */
   protected abstract applyInstance(instance: TInstance): void
 
-  /** True when the library entry is unmonitored and missing content, so nothing in the arr will deliver it. */
-  abstract isDormant(resource: TResource): Promise<boolean>
+  /** True when the entry is unmonitored, and in dormant mode also missing content, so the mode lets a new request reactivate it. */
+  abstract isDormant(
+    resource: TResource,
+    mode: ReactivatingMode,
+  ): Promise<boolean>
 
   /** Throws until initialize has set the instance credentials. */
   get client(): ArrClient {

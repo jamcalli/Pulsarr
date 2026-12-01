@@ -24,7 +24,7 @@ export async function dropDormantMatches<TContent>(
 ): Promise<Map<number, TContent[]>> {
   const reactivating = new Set(
     (await checker.getAllInstances())
-      .filter((instance) => instance.existingContentMode === 'dormant')
+      .filter((instance) => instance.existingContentMode !== 'off')
       .map((instance) => instance.id),
   )
   if (reactivating.size === 0) return matchesByWatchlistId

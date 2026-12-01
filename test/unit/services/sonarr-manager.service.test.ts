@@ -1,6 +1,7 @@
 import { ARR_API_KEY_PLACEHOLDER } from '@root/schemas/common/arr-placeholder.js'
 import { WebhookCallbackError } from '@root/types/arr-connection.types.js'
 import type {
+  SonarrEpisode,
   SonarrInstance,
   SonarrItem,
   SonarrSeries,
@@ -307,6 +308,19 @@ describe('SonarrManagerService dormant reactivation', () => {
   const item: SonarrItem = { title: 'Show', type: 'show', guids: ['tvdb:1'] }
   const ALREADY_ADDED = new Error('This series has already been added')
   const DORMANT: SonarrSeries = { id: 42, title: 'Show', monitored: false }
+  const COMPLETE_EPISODE: SonarrEpisode = {
+    id: 1,
+    seriesId: 42,
+    episodeFileId: 1,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    title: 'Pilot',
+    airDateUtc: '2020-01-01T00:00:00Z',
+    hasFile: true,
+    monitored: false,
+    unverifiedSceneNumbering: false,
+    grabbed: false,
+  }
   let service: SonarrService
   let manager: SonarrManagerService
   let instance: SonarrInstance
@@ -390,6 +404,7 @@ describe('SonarrManagerService dormant reactivation', () => {
     expect(reactivateInSonarr).toHaveBeenCalledWith(
       DORMANT,
       expect.objectContaining({ title: 'Show' }),
+      'dormant',
       undefined,
       undefined,
       [],
@@ -504,21 +519,7 @@ describe('SonarrManagerService dormant reactivation', () => {
   })
 
   it('rethrows when the series has every episode on disk', async () => {
-    getEpisodes.mockResolvedValue([
-      {
-        id: 1,
-        seriesId: 42,
-        episodeFileId: 1,
-        seasonNumber: 1,
-        episodeNumber: 1,
-        title: 'Pilot',
-        airDateUtc: '2020-01-01T00:00:00Z',
-        hasFile: true,
-        monitored: false,
-        unverifiedSceneNumbering: false,
-        grabbed: false,
-      },
-    ])
+    getEpisodes.mockResolvedValue([COMPLETE_EPISODE])
 
     await expect(manager.routeItemToSonarr(item, 'key', 2, 1)).rejects.toBe(
       ALREADY_ADDED,
@@ -531,6 +532,82 @@ describe('SonarrManagerService dormant reactivation', () => {
       manager.routeItemToSonarr(item, 'key', 2, 1, true),
     ).rejects.toBe(ALREADY_ADDED)
     expect(findInLibrary).not.toHaveBeenCalled()
+  })
+
+  it('reactivates a complete unmonitored series in unmonitored mode', async () => {
+    instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+    getEpisodes.mockResolvedValue([COMPLETE_EPISODE])
+    const isDormant = vi.spyOn(service, 'isDormant')
+
+    await manager.routeItemToSonarr(item, 'key', 2, 1)
+
+    expect(isDormant).toHaveBeenCalledWith(DORMANT, 'unmonitored')
+    expect(reactivateInSonarr).toHaveBeenCalledWith(
+      DORMANT,
+      expect.objectContaining({ title: 'Show' }),
+      'unmonitored',
+      undefined,
+      undefined,
+      [],
+      true,
+      'all',
+      'standard',
+    )
+  })
+
+  it('rethrows for a monitored series in unmonitored mode', async () => {
+    instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+    findInLibrary.mockResolvedValue({ ...DORMANT, monitored: true })
+    getEpisodes.mockResolvedValue([{ ...COMPLETE_EPISODE, monitored: true }])
+
+    await expect(manager.routeItemToSonarr(item, 'key', 2, 1)).rejects.toBe(
+      ALREADY_ADDED,
+    )
+    expect(reactivateInSonarr).not.toHaveBeenCalled()
+  })
+
+  it('rethrows when the instance leaves existing content as is', async () => {
+    instance = { ...INSTANCE, existingContentMode: 'off' }
+
+    await expect(manager.routeItemToSonarr(item, 'key', 2, 1)).rejects.toBe(
+      ALREADY_ADDED,
+    )
+    expect(findInLibrary).not.toHaveBeenCalled()
+  })
+
+  it('rethrows for a syncing route in unmonitored mode', async () => {
+    instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+
+    await expect(
+      manager.routeItemToSonarr(item, 'key', 2, 1, true),
+    ).rejects.toBe(ALREADY_ADDED)
+    expect(findInLibrary).not.toHaveBeenCalled()
+  })
+
+  describe('hasDormantCopy', () => {
+    it('is true for a series with no files in dormant mode', async () => {
+      await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(true)
+    })
+
+    it('is false for a complete series in dormant mode', async () => {
+      getEpisodes.mockResolvedValue([COMPLETE_EPISODE])
+
+      await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(false)
+    })
+
+    it('is true for a complete unmonitored series in unmonitored mode', async () => {
+      instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+      getEpisodes.mockResolvedValue([COMPLETE_EPISODE])
+
+      await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(true)
+    })
+
+    it('is false without a lookup when the instance leaves content as is', async () => {
+      instance = { ...INSTANCE, existingContentMode: 'off' }
+
+      await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(false)
+      expect(findInLibrary).not.toHaveBeenCalled()
+    })
   })
 })
 

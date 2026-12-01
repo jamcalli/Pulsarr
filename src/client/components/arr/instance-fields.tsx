@@ -10,6 +10,7 @@ import type { CreatableOption } from '@/hooks/useCreatableOptions'
 import { INSTANCE_COPY } from '@/lib/arr/instance-copy'
 import {
   type ArrType,
+  EXISTING_CONTENT_MODE_DESCRIPTIONS,
   EXISTING_CONTENT_MODE_LABELS,
   editValues,
   MONITOR_NEW_ITEMS_LABELS,
@@ -61,7 +62,11 @@ const MONITOR_NEW_ITEMS_OPTIONS = SonarrMonitorNewItemsSchema.options.map(
 )
 
 const EXISTING_CONTENT_MODE_OPTIONS = ExistingContentModeSchema.options.map(
-  (value) => ({ value, label: EXISTING_CONTENT_MODE_LABELS[value] }),
+  (value) => ({
+    value,
+    label: EXISTING_CONTENT_MODE_LABELS[value],
+    description: EXISTING_CONTENT_MODE_DESCRIPTIONS[value],
+  }),
 )
 
 export const InstanceFields = withFieldGroup({

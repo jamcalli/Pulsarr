@@ -22,7 +22,15 @@ export const EXISTING_CONTENT_MODE_LABELS: Record<
   string
 > = {
   off: 'Leave as is',
-  dormant: 'Reactivate when unmonitored and missing',
+  dormant: 'Reactivate missing',
+  unmonitored: 'Reactivate unmonitored',
+}
+
+export const EXISTING_CONTENT_MODE_DESCRIPTIONS: Partial<
+  Record<components['schemas']['ExistingContentMode'], string>
+> = {
+  dormant: 'Unmonitored and missing files',
+  unmonitored: 'Unmonitored, with or without files',
 }
 
 /** The open editor: a saved instance, or a new one that saves over the placeholder row when there is one. */

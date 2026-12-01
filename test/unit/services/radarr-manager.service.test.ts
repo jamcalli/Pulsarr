@@ -413,6 +413,54 @@ describe('RadarrManagerService dormant reactivation', () => {
     expect(reactivateInRadarr).not.toHaveBeenCalled()
   })
 
+  it('checks the stored movie under the instance mode', async () => {
+    const isDormant = vi.spyOn(service, 'isDormant')
+
+    await manager.routeItemToRadarr(item, 'key', 2, 1)
+
+    expect(isDormant).toHaveBeenCalledWith(DORMANT, 'dormant')
+  })
+
+  it('reactivates an unmonitored movie with a file in unmonitored mode', async () => {
+    instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+    const withFile = { ...DORMANT, hasFile: true }
+    findInLibrary.mockResolvedValue(withFile)
+    const isDormant = vi.spyOn(service, 'isDormant')
+
+    await manager.routeItemToRadarr(item, 'key', 2, 1)
+
+    expect(isDormant).toHaveBeenCalledWith(withFile, 'unmonitored')
+    expect(reactivateInRadarr).toHaveBeenCalledWith(
+      withFile,
+      expect.objectContaining({ title: 'Movie' }),
+      undefined,
+      undefined,
+      [],
+      true,
+      'released',
+      'movieOnly',
+    )
+  })
+
+  it('rethrows for a monitored movie in unmonitored mode', async () => {
+    instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+    findInLibrary.mockResolvedValue({ ...DORMANT, monitored: true })
+
+    await expect(manager.routeItemToRadarr(item, 'key', 2, 1)).rejects.toBe(
+      ALREADY_ADDED,
+    )
+    expect(reactivateInRadarr).not.toHaveBeenCalled()
+  })
+
+  it('rethrows for a syncing route in unmonitored mode', async () => {
+    instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+
+    await expect(
+      manager.routeItemToRadarr(item, 'key', 2, 1, true),
+    ).rejects.toBe(ALREADY_ADDED)
+    expect(findInLibrary).not.toHaveBeenCalled()
+  })
+
   it('rethrows any other add error without a lookup', async () => {
     const failure = new Error('Radarr is down')
     addToRadarr.mockRejectedValue(failure)
@@ -433,6 +481,26 @@ describe('RadarrManagerService dormant reactivation', () => {
 
       await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(false)
       expect(findInLibrary).not.toHaveBeenCalled()
+    })
+
+    it('is false for a movie with a file in dormant mode', async () => {
+      findInLibrary.mockResolvedValue({ ...DORMANT, hasFile: true })
+
+      await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(false)
+    })
+
+    it('is true for an unmonitored movie with a file in unmonitored mode', async () => {
+      instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+      findInLibrary.mockResolvedValue({ ...DORMANT, hasFile: true })
+
+      await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(true)
+    })
+
+    it('is false for a monitored movie in unmonitored mode', async () => {
+      instance = { ...INSTANCE, existingContentMode: 'unmonitored' }
+      findInLibrary.mockResolvedValue({ ...DORMANT, monitored: true })
+
+      await expect(manager.hasDormantCopy(1, 1)).resolves.toBe(false)
     })
 
     it('is false when the movie is not in the library', async () => {

@@ -215,27 +215,39 @@ describe('RadarrService.addToRadarr', () => {
 describe('isDormantMovie', () => {
   const movie: RadarrMovie = { id: 1, title: 'Movie', tmdbId: 1 }
 
-  it('is dormant when unmonitored with no file', () => {
-    expect(isDormantMovie({ ...movie, monitored: false, hasFile: false })).toBe(
-      true,
-    )
+  it.each(['dormant', 'unmonitored'] as const)(
+    'qualifies when unmonitored with no file in %s mode',
+    (mode) => {
+      expect(
+        isDormantMovie({ ...movie, monitored: false, hasFile: false }, mode),
+      ).toBe(true)
+    },
+  )
+
+  it.each(['dormant', 'unmonitored'] as const)(
+    'never qualifies when monitored in %s mode',
+    (mode) => {
+      expect(
+        isDormantMovie({ ...movie, monitored: true, hasFile: false }, mode),
+      ).toBe(false)
+      expect(
+        isDormantMovie({ ...movie, monitored: true, hasFile: true }, mode),
+      ).toBe(false)
+    },
+  )
+
+  it('qualifies an unmonitored movie with a file only in unmonitored mode', () => {
+    const withFile = { ...movie, monitored: false, hasFile: true }
+    expect(isDormantMovie(withFile, 'dormant')).toBe(false)
+    expect(isDormantMovie(withFile, 'unmonitored')).toBe(true)
   })
 
-  it('is not dormant when monitored', () => {
-    expect(isDormantMovie({ ...movie, monitored: true, hasFile: false })).toBe(
-      false,
-    )
-  })
-
-  it('is not dormant when it has a file', () => {
-    expect(isDormantMovie({ ...movie, monitored: false, hasFile: true })).toBe(
-      false,
-    )
-  })
-
-  it('is not dormant when the record omits the fields', () => {
-    expect(isDormantMovie(movie)).toBe(false)
-  })
+  it.each(['dormant', 'unmonitored'] as const)(
+    'does not qualify when the record omits the fields in %s mode',
+    (mode) => {
+      expect(isDormantMovie(movie, mode)).toBe(false)
+    },
+  )
 })
 
 describe('RadarrService.reactivateInRadarr', () => {
@@ -391,6 +403,26 @@ describe('RadarrService.reactivateInRadarr', () => {
     expect(edited).toMatchObject({ monitored: true })
     expect(applied.rootFolder).toBe('/stored')
   })
+
+  it.each([true, undefined])(
+    'keeps the root folder of a movie whose hasFile is %s',
+    async (hasFile) => {
+      serveEditor(true)
+
+      const applied = await service.reactivateInRadarr(
+        { ...EXISTING, hasFile },
+        { title: 'Movie', type: 'movie', guids: ['tmdb:1'] },
+        '/movies',
+        3,
+        undefined,
+        true,
+      )
+
+      expect(edited).toMatchObject({ monitored: true, moveFiles: false })
+      expect(edited).not.toHaveProperty('rootFolderPath')
+      expect(applied.rootFolder).toBe('/stored')
+    },
+  )
 })
 
 describe('RadarrService webhook setup', () => {

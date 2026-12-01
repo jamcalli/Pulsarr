@@ -1,8 +1,10 @@
 import { z } from 'zod'
 
-export const EXISTING_CONTENT_MODES = ['off', 'dormant'] as const
+export const EXISTING_CONTENT_MODES = ['off', 'dormant', 'unmonitored'] as const
 
 export type ExistingContentMode = (typeof EXISTING_CONTENT_MODES)[number]
+
+export type ReactivatingMode = Exclude<ExistingContentMode, 'off'>
 
 export const DEFAULT_EXISTING_CONTENT_MODE = 'off' satisfies ExistingContentMode
 

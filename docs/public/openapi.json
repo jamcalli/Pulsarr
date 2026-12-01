@@ -2822,7 +2822,8 @@
         "type": "string",
         "enum": [
           "off",
-          "dormant"
+          "dormant",
+          "unmonitored"
         ],
         "description": "What a new watchlist request does when the item is already in the instance"
       },
