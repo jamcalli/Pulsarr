@@ -6,7 +6,7 @@
  */
 
 import { createInterface } from 'node:readline'
-import { Readable, Writable } from 'node:stream'
+import { pipeline as pipelineCb, Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import { USER_AGENT } from './version.js'
@@ -127,7 +127,11 @@ export async function* streamLines(
 
   // Resource-level gzip (.gz file): always gunzip regardless of transport encoding
   if (isGzipped) {
-    stream = nodeBody.pipe(createGunzip())
+    // pipeline forwards a source error to the gunzip stream so the line
+    // reader rejects instead of hanging on an unhandled 'error' event
+    const gunzip = createGunzip()
+    pipelineCb(nodeBody, gunzip, () => {})
+    stream = gunzip
   }
 
   const rl = createInterface({ input: stream, crlfDelay: Infinity })

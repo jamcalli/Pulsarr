@@ -109,6 +109,35 @@ describe('streaming-updater', () => {
       expect(lines).toEqual(['line1', 'line2', 'line3'])
     })
 
+    it('should reject when the source stream errors mid-download in gzip mode', async () => {
+      server.use(
+        http.get('https://example.com/broken.gz', () => {
+          const source = new Readable({ read() {} })
+          const gz = createGzip()
+          gz.write('line1\nline2\n')
+          gz.flush(() => {
+            source.push(gz.read())
+            setImmediate(() => source.destroy(new Error('connection reset')))
+          })
+          return new HttpResponse(Readable.toWeb(source) as ReadableStream, {
+            headers: { 'Content-Type': 'application/gzip' },
+          })
+        }),
+      )
+
+      const consume = async () => {
+        for await (const _line of streamLines({
+          url: 'https://example.com/broken.gz',
+          isGzipped: true,
+          retries: 0,
+        })) {
+          // drain
+        }
+      }
+
+      await expect(consume()).rejects.toThrow()
+    })
+
     it('should use custom User-Agent header', async () => {
       let capturedUserAgent = ''
 
