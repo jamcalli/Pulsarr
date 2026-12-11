@@ -16,7 +16,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.0",
     "fumadocs-core": "16.19.7",
-    "fumadocs-mdx": "15.6.4",
+    "fumadocs-mdx": "16.1.2",
     "fumadocs-openapi": "12.6.7",
     "fumadocs-ui": "npm:@fumadocs/base-ui@16.19.7",
     "lucide-react": "^1.0.0",
