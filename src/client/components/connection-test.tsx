@@ -16,8 +16,7 @@ export interface ConnectionTestFailure {
 
 /** A request that never reached the target fails with its error alone. */
 export type InlineTestOutcome =
-  | components['schemas']['TestResult']
-  | { success: false; error: string }
+  components['schemas']['TestResult'] | { success: false; error: string }
 
 interface InlineProps {
   size: 'inline'

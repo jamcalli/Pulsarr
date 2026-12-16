@@ -13,12 +13,7 @@ export type ConditionRange = components['schemas']['ConditionRange']
 
 /** A condition value as its control edits it, so chips hold strings and an empty number input is undefined. */
 export type DraftValue =
-  | string
-  | number
-  | string[]
-  | ConditionRange
-  | null
-  | undefined
+  string | number | string[] | ConditionRange | null | undefined
 
 export interface ConditionNode {
   kind: 'condition'

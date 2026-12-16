@@ -36,11 +36,9 @@ export type SonarrApiOnlyMonitorOption =
   (typeof SONARR_API_ONLY_MONITOR_OPTIONS)[number]
 /** A value Sonarr's own API accepts as `addOptions.monitor`. */
 export type SonarrMonitorType =
-  | SonarrUiMonitorOption
-  | SonarrApiOnlyMonitorOption
+  SonarrUiMonitorOption | SonarrApiOnlyMonitorOption
 export type SonarrSeasonMonitoring =
-  | SonarrMonitorType
-  | SonarrRollingMonitorOption
+  SonarrMonitorType | SonarrRollingMonitorOption
 
 export const SonarrSeasonMonitoringSchema = z
   .enum([

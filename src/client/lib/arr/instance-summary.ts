@@ -4,10 +4,7 @@ import { needsSetup } from '@/lib/arr/instance-form'
 import { formatList } from '@/lib/format'
 
 export type InstanceHealth =
-  | 'connected'
-  | 'failed'
-  | 'callback_failed'
-  | 'unknown'
+  'connected' | 'failed' | 'callback_failed' | 'unknown'
 
 export interface InstanceCardSummary {
   name: string

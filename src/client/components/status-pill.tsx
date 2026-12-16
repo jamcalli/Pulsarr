@@ -1,13 +1,7 @@
 import { Badge, type BadgeVariant } from '@/components/ui/badge'
 
 export type StatusTone =
-  | 'pending'
-  | 'warning'
-  | 'requested'
-  | 'available'
-  | 'failed'
-  | 'on'
-  | 'off'
+  'pending' | 'warning' | 'requested' | 'available' | 'failed' | 'on' | 'off'
 
 const TONE_VARIANTS: Record<StatusTone, BadgeVariant> = {
   pending: 'warn',

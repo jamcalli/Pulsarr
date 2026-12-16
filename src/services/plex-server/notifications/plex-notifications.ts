@@ -29,8 +29,7 @@ interface ArrManager {
 }
 
 export type PlexNotificationOutcome =
-  | { kind: 'no-instances' }
-  | { kind: 'done'; run: PlexNotificationRun }
+  { kind: 'no-instances' } | { kind: 'done'; run: PlexNotificationRun }
 
 /** Fastify itself satisfies this, so the service passes its instance. */
 export interface PlexNotificationDeps {

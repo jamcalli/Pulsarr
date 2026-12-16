@@ -1,10 +1,6 @@
 /** Why a probe failed, kept inside the server to pick the message shown to the admin. */
 export type ProbeFailure =
-  | 'unreachable'
-  | 'certificate'
-  | 'auth'
-  | 'unavailable'
-  | 'invalid'
+  'unreachable' | 'certificate' | 'auth' | 'unavailable' | 'invalid'
 
 export type ProbeOutcome =
   | { ok: true; elapsedMs: number }

@@ -51,14 +51,10 @@ export type RemovedLabelMode = 'remove' | 'keep' | 'special-label'
 export type DeletionMode = 'watchlist' | 'tag-based'
 
 export type DiscordWebhookKey =
-  | 'discordWebhookUrls'
-  | 'discordWebhookUrlsMovies'
-  | 'discordWebhookUrlsShows'
+  'discordWebhookUrls' | 'discordWebhookUrlsMovies' | 'discordWebhookUrlsShows'
 
 export type AppriseUrlKey =
-  | 'appriseUrls'
-  | 'appriseUrlsMovies'
-  | 'appriseUrlsShows'
+  'appriseUrls' | 'appriseUrlsMovies' | 'appriseUrlsShows'
 
 export type PublicContentKeyMap = Record<
   'discord' | 'apprise',
@@ -70,9 +66,7 @@ export type PublicContentKeyMap = Record<
 >
 
 export type SecretColumn =
-  | 'cookieSecret'
-  | 'webhookSecret'
-  | 'maintainerrWebhookSecret'
+  'cookieSecret' | 'webhookSecret' | 'maintainerrWebhookSecret'
 
 export interface Config {
   id: number

@@ -6,10 +6,7 @@ import { CONTENT_TYPE_LABELS } from '@/lib/content-type'
 import { formatCount } from '@/lib/format'
 
 export type ToastedApprovalAction =
-  | 'created'
-  | 'approved'
-  | 'rejected'
-  | 'deleted'
+  'created' | 'approved' | 'rejected' | 'deleted'
 
 export interface ApprovalToast {
   title: string

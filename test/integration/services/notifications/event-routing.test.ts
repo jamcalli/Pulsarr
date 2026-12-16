@@ -75,11 +75,7 @@ type CapEvent = Parameters<Notifications['sendWatchlistCapReached']>[0]
 type Config = FastifyInstance['config']
 
 type Channel =
-  | 'discord-webhook'
-  | 'discord-dm'
-  | 'apprise'
-  | 'plex-mobile'
-  | 'native'
+  'discord-webhook' | 'discord-dm' | 'apprise' | 'plex-mobile' | 'native'
 
 interface DiscordWire {
   content?: string
