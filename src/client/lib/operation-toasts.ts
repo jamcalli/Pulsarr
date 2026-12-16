@@ -17,8 +17,7 @@ export function configureOperationToasts(next: OperationNavigator): void {
 export type OperationMeta = { label: string; page: NavPage }
 
 export type OperationOutcome =
-  | { ok: true; data: unknown }
-  | { ok: false; error: unknown }
+  { ok: true; data: unknown } | { ok: false; error: unknown }
 
 function messageOf(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null || !('message' in data)) {

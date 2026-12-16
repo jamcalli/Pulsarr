@@ -49,16 +49,9 @@ export interface ApprovalRequestRow {
 // Enums
 export type QuotaType = 'daily' | 'weekly_rolling' | 'monthly'
 export type ApprovalStatus =
-  | 'pending'
-  | 'approved'
-  | 'rejected'
-  | 'expired'
-  | 'auto_approved'
+  'pending' | 'approved' | 'rejected' | 'expired' | 'auto_approved'
 export type ApprovalTrigger =
-  | 'quota_exceeded'
-  | 'router_rule'
-  | 'manual_flag'
-  | 'content_criteria'
+  'quota_exceeded' | 'router_rule' | 'manual_flag' | 'content_criteria'
 
 // Extended Router Decision type - builds on existing RoutingDecision
 export interface RouterDecision {

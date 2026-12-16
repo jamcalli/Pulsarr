@@ -66,12 +66,7 @@ function valueText(node: ConditionNode, label: ValueLabel): string | null {
 }
 
 export type SummaryTokenKind =
-  | 'field'
-  | 'operator'
-  | 'value'
-  | 'join'
-  | 'not'
-  | 'paren'
+  'field' | 'operator' | 'value' | 'join' | 'not' | 'paren'
 
 export interface SummaryToken {
   kind: SummaryTokenKind

@@ -39,10 +39,7 @@ export type EditTarget =
   | { kind: 'new'; first: boolean; placeholderId: number | null }
 
 type StoredRoutingField =
-  | 'searchOnAdd'
-  | 'seasonMonitoring'
-  | 'seriesType'
-  | 'monitor'
+  'searchOnAdd' | 'seasonMonitoring' | 'seriesType' | 'monitor'
 
 export type InstanceRoutingValues = Omit<
   RoutingFieldValues,

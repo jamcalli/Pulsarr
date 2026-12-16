@@ -157,5 +157,4 @@ export interface NotificationMessage {
 
 /** `handle` is the Discord username a DM reached. */
 export type DeliveryResult =
-  | { ok: true; handle?: string }
-  | { ok: false; reason: string }
+  { ok: true; handle?: string } | { ok: false; reason: string }

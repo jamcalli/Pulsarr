@@ -72,8 +72,7 @@ interface PlexNotificationBody {
 }
 
 type PlexPostResult =
-  | { ok: true }
-  | { ok: false; reason: string; status?: number }
+  { ok: true } | { ok: false; reason: string; status?: number }
 
 function libraryNewBody(
   userIds: number[],

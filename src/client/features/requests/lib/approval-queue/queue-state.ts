@@ -19,17 +19,9 @@ type RequestsQuery = NonNullable<
 
 export type QueueTab = 'pending' | 'history'
 export type HistoryStatus =
-  | 'all'
-  | 'approved'
-  | 'rejected'
-  | 'expired'
-  | 'auto_approved'
+  'all' | 'approved' | 'rejected' | 'expired' | 'auto_approved'
 export type QueueSortKey =
-  | 'title'
-  | 'requester'
-  | 'trigger'
-  | 'requested'
-  | 'status'
+  'title' | 'requester' | 'trigger' | 'requested' | 'status'
 export interface QueueState {
   tab: QueueTab
   status: HistoryStatus

@@ -1,12 +1,7 @@
 import { PLEX_SERVER_DESCRIPTION } from '@/lib/plex/server-address'
 
 export type SetupStepId =
-  | 'plex'
-  | 'server'
-  | 'sonarr'
-  | 'radarr'
-  | 'defaults'
-  | 'finish'
+  'plex' | 'server' | 'sonarr' | 'radarr' | 'defaults' | 'finish'
 
 export const SETUP_STEPS: readonly SetupStepId[] = [
   'plex',

@@ -28,8 +28,7 @@ interface PendingPlexNotification {
 
 /** `queued` settles once Plex indexes the item and the push goes out, or the retry gives up. */
 export type PlexMobileDelivery =
-  | DeliveryResult
-  | { queued: Promise<DeliveryResult> }
+  DeliveryResult | { queued: Promise<DeliveryResult> }
 
 const STATUS_TEST_ERRORS: Record<
   Exclude<PlexMobileStatus, 'enabled'>,
