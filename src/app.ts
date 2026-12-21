@@ -4,7 +4,15 @@ import FastifyFormBody from '@fastify/formbody'
 import FastifyVite from '@fastify/vite'
 import type { FastifyInstance, FastifyPluginOptions } from 'fastify'
 import fp from 'fastify-plugin'
-import { serializerCompiler, validatorCompiler } from 'fastify-zod-openapi'
+import {
+  createSerializerCompiler,
+  validatorCompiler,
+} from 'fastify-zod-openapi'
+
+// native JSON.stringify beats the generated serializer on Bun
+const serializerCompiler = createSerializerCompiler({
+  stringify: JSON.stringify,
+})
 
 async function serviceApp(
   fastify: FastifyInstance,
