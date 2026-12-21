@@ -1,3 +1,5 @@
+// must load before any module that builds a schema
+import 'zod/compile'
 import { ConfigLogLevelSchema } from '@root/schemas/config/config.schema.js'
 import { createConfigurableProxyTrust } from '@utils/ip.js'
 import { createLoggerConfig, endLogFile } from '@utils/logger.js'

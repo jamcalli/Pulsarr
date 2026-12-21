@@ -27,6 +27,7 @@ export default defineConfig({
           exclude: ['**/node_modules/**', '**/tmp/**', 'test/client/**'],
           globalSetup: './test/setup/global-setup.ts',
           setupFiles: [
+            './test/setup/zod-compile.ts',
             './test/setup/bun-writable-ended.ts',
             './test/setup/msw-setup.ts',
           ],
