@@ -201,6 +201,16 @@ describe('reconcile', () => {
     expect(state.isReconciling).toBe(false)
   })
 
+  it('skips the baselines in RSS mode, where nothing polls against them', async () => {
+    state.rssMode = true
+
+    await reconcile({ mode: 'full' }, deps)
+
+    expect(syncWatchlistItems).toHaveBeenCalledTimes(1)
+    expect(etagPollerMock.methods.establishAllBaselines).not.toHaveBeenCalled()
+    expect(state.lastSuccessfulSyncTime).toBeGreaterThan(0)
+  })
+
   it('stops a full sync before routing when the run is aborted mid-fetch', async () => {
     vi.mocked(fetchWatchlists).mockImplementationOnce(async () => {
       state.endRun()

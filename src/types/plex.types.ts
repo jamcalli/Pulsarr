@@ -331,7 +331,7 @@ export interface GraphQLWatchlistPollResponse {
 
 /** Cached ETag data for a user's watchlist */
 export interface WatchlistEtagCache {
-  /** ETag from 2-item query (for change detection), null if API didn't return one */
+  /** Always null for friends, because the Plex community API sends no ETag */
   etag: string | null
   /** Timestamp of last check */
   lastCheck: number

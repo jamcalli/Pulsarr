@@ -159,7 +159,9 @@ export async function reconcile(
       await syncWatchlistItems(deps)
       if (signal.aborted) return
 
-      await etagPoller.establishAllBaselines(primaryUser.id, friends)
+      if (!deps.state.rssMode) {
+        await etagPoller.establishAllBaselines(primaryUser.id, friends)
+      }
 
       deps.state.lastSuccessfulSyncTime = Date.now()
       deps.logger.info('Full reconciliation completed')

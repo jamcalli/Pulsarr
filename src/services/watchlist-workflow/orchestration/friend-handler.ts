@@ -132,7 +132,7 @@ export async function handleNewFriendFullMode(
     'New friend detected',
   )
 
-  if (deps.state.etagPoller) {
+  if (deps.state.etagPoller && !deps.state.rssMode) {
     await deps.state.etagPoller.establishBaseline(newFriend)
   }
 }

@@ -292,6 +292,15 @@ describe('handleNewFriendFullMode', () => {
     expect(parts.etagPoller.establishBaseline).toHaveBeenCalledWith(NEW_FRIEND)
   })
 
+  it('skips the baseline in RSS mode', async () => {
+    const { deps, parts } = createDeps()
+    deps.state.rssMode = true
+
+    await handleNewFriendFullMode(NEW_FRIEND, deps)
+
+    expect(parts.etagPoller.establishBaseline).not.toHaveBeenCalled()
+  })
+
   it('does nothing without an etag poller', async () => {
     const { deps } = createDeps()
     deps.state.etagPoller = null

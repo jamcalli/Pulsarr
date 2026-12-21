@@ -264,17 +264,15 @@ describe('EtagPoller staggered loop restart', () => {
       isPrimary: false,
       watchlistId: 'friend-1',
     }
-    let etag = 'W/"1"'
+    const nodes = [{ id: 'a', title: 'A', type: 'movie' }]
+    const cachedIds = () => poller.getCachedItems(friend).map((i) => i.id)
     server.use(
       http.post(COMMUNITY_API_URL, () =>
-        HttpResponse.json(
-          { data: { userV2: { watchlist: { nodes: [] } } } },
-          { headers: { etag } },
-        ),
+        HttpResponse.json({ data: { userV2: { watchlist: { nodes } } } }),
       ),
     )
     await poller.establishBaseline(friend)
-    expect(poller.getCache().get('friend:friend-1')?.etag).toBe('W/"1"')
+    expect(cachedIds()).toEqual(['a'])
     poller.startStaggeredPolling(
       1,
       [friend],
@@ -282,12 +280,12 @@ describe('EtagPoller staggered loop restart', () => {
       vi.fn(async () => []),
     )
 
-    etag = 'W/"stale"'
+    nodes.unshift({ id: 'b', title: 'B', type: 'show' })
     await poller.checkUser(friend, -1)
-    expect(poller.getCache().get('friend:friend-1')?.etag).toBe('W/"1"')
+    expect(cachedIds()).toEqual(['a'])
 
     await poller.checkUser(friend)
-    expect(poller.getCache().get('friend:friend-1')?.etag).toBe('W/"stale"')
+    expect(cachedIds()).toEqual(['b', 'a'])
     poller.stopStaggeredPolling()
   })
 
@@ -346,10 +344,9 @@ describe('EtagPoller friend GraphQL requests', () => {
     server.use(
       http.post(COMMUNITY_API_URL, async ({ request }) => {
         bodies.push((await request.json()) as (typeof bodies)[number])
-        return HttpResponse.json(
-          { data: { userV2: { watchlist: { nodes: [] } } } },
-          { headers: { etag: `W/"${bodies.length}"` } },
-        )
+        return HttpResponse.json({
+          data: { userV2: { watchlist: { nodes: [] } } },
+        })
       }),
     )
 
@@ -358,8 +355,6 @@ describe('EtagPoller friend GraphQL requests', () => {
 
     expect(bodies.map((body) => body.query.match(/query (\w+)/)?.[1])).toEqual([
       'GetFriendWatchlistItems',
-      'GetFriendWatchlistEtag',
-      'GetFriendWatchlistEtag',
       'GetFriendWatchlistItems',
     ])
     for (const body of bodies) {
@@ -367,5 +362,78 @@ describe('EtagPoller friend GraphQL requests', () => {
       expect(body.query).toContain('userV2(user: $user)')
       expect(body.variables).toEqual({ user: { id: hostileId } })
     }
+  })
+
+  describe('change detection', () => {
+    const friend = {
+      userId: 2,
+      username: 'friend',
+      isPrimary: false,
+      watchlistId: 'friend-1',
+    }
+    const item = (id: string) => ({ id, title: id, type: 'movie' })
+    let nodes: ReturnType<typeof item>[]
+    let requests: number
+    let poller: EtagPoller
+
+    beforeEach(async () => {
+      nodes = [item('a')]
+      requests = 0
+      poller = new EtagPoller(
+        () => ({ plexTokens: ['token'] }) as Config,
+        createMockLogger(),
+      )
+      server.use(
+        http.post(COMMUNITY_API_URL, () => {
+          requests++
+          return HttpResponse.json({
+            data: { userV2: { watchlist: { nodes } } },
+          })
+        }),
+      )
+      await poller.establishBaseline(friend)
+    })
+
+    it('reports a new item once, with one request per check', async () => {
+      nodes = [item('b'), item('a')]
+
+      const first = await poller.checkUser(friend)
+      const second = await poller.checkUser(friend)
+
+      expect(first).toMatchObject({ changed: true, newItems: [item('b')] })
+      expect(second).toMatchObject({ changed: false, newItems: [] })
+      expect(requests).toBe(3)
+    })
+
+    it('reports nothing when an item is only removed', async () => {
+      nodes = []
+
+      expect(await poller.checkUser(friend)).toMatchObject({
+        changed: false,
+        newItems: [],
+      })
+    })
+
+    it.each([
+      ['an HTTP error', () => new HttpResponse(null, { status: 503 })],
+      [
+        'a GraphQL error',
+        () => HttpResponse.json({ errors: [{ message: 'nope' }] }),
+      ],
+      ['a network failure', () => HttpResponse.error()],
+    ])(
+      'keeps the baseline after %s so the item is found later',
+      async (_name, respond) => {
+        nodes = [item('b'), item('a')]
+        server.use(http.post(COMMUNITY_API_URL, respond, { once: true }))
+
+        const failed = await poller.checkUser(friend)
+        const retried = await poller.checkUser(friend)
+
+        expect(failed.changed).toBe(false)
+        expect(failed.error).toBeTruthy()
+        expect(retried.newItems).toEqual([item('b')])
+      },
+    )
   })
 })
