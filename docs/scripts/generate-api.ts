@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { generateFiles } from 'fumadocs-openapi'
 import { openapi } from '../lib/openapi.ts'
 
@@ -13,6 +13,7 @@ interface FolderMeta {
   pages?: string[]
 }
 
+const outputDir = './content/docs/api'
 const spec = JSON.parse(await readFile('./public/openapi.json', 'utf8')) as {
   info: { title: string }
 }
@@ -40,9 +41,10 @@ function addIndexPage(
   files.push({ path: dir ? `${dir}/index.mdx` : 'index.mdx', content })
 }
 
+await rm(outputDir, { recursive: true, force: true })
 await generateFiles({
   input: openapi,
-  output: './content/docs/api',
+  output: outputDir,
   per: 'operation',
   groupBy: 'tag',
   includeDescription: true,
