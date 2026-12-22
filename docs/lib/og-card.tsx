@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import type { ImageResponseOptions } from 'next/dist/compiled/@vercel/og/types'
+import type { ImageResponseOptions } from 'takumi-js/response'
 import { appName } from '@/lib/shared'
 
 const colors = {
@@ -26,7 +26,7 @@ const fontsPromise = Promise.all([
 )
 
 export async function ogImageOptions(): Promise<ImageResponseOptions> {
-  return { width: 1200, height: 630, fonts: await fontsPromise }
+  return { width: 1200, height: 630, format: 'png', fonts: await fontsPromise }
 }
 
 interface OgCardProps {

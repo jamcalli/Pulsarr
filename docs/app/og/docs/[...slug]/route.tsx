@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation'
-import { ImageResponse } from 'next/og'
+import { ImageResponse } from 'takumi-js/response'
 import { OgCard, ogImageOptions } from '@/lib/og-card'
 import { getPageImageUrl, siteOrigin } from '@/lib/shared'
 import { source } from '@/lib/source'

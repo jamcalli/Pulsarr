@@ -12,6 +12,7 @@ const config: NextConfig = {
   trailingSlash: true,
   images: { unoptimized: true },
   reactStrictMode: true,
+  serverExternalPackages: ['@takumi-rs/core'],
   // Repo root, because tsconfig.json extends ../tsconfig.base.json and Turbopack never resolves above its root.
   turbopack: { root: dirname(import.meta.dirname) },
   allowedDevOrigins: ['10.*.*.*', '192.168.*.*'],
