@@ -34,6 +34,10 @@ vi.mock(
   }),
 )
 
+vi.mock('@services/watchlist-workflow/orchestration/friend-handler.js', () => ({
+  syncSingleFriend: vi.fn(),
+}))
+
 vi.mock(
   '@services/watchlist-workflow/rss/enricher.js',
   async (importOriginal) => ({
@@ -46,6 +50,7 @@ vi.mock(
 
 import { processItemsForUser } from '@services/plex-watchlist/orchestration/unified-processor.js'
 import { updateAutoApprovalUserAttribution } from '@services/watchlist-workflow/attribution/approval-attributor.js'
+import { syncSingleFriend } from '@services/watchlist-workflow/orchestration/friend-handler.js'
 import {
   checkInstanceHealth,
   queueForDeferredRouting,
@@ -57,6 +62,7 @@ import { processRssFriendsItems } from '@services/watchlist-workflow/rss/friends
 const USERS = new Map([
   ['uuid-a', createMockUser(10, 'friend-a')],
   ['uuid-b', createMockUser(11, 'friend-b')],
+  ['uuid-c', createMockUser(12, 'friend-c')],
 ])
 
 function rssItem(stableKey: string, author: string): CachedRssItem {
@@ -361,5 +367,226 @@ describe('processRssFriendsItems', () => {
     expect(
       await processRssFriendsItems([rssItem('a1', 'uuid-a')], deps),
     ).toEqual([])
+  })
+
+  describe('new friends', () => {
+    const feedItem = rssItem('a1', 'uuid-a')
+
+    function remember(...uuids: string[]) {
+      for (const uuid of uuids) {
+        const user = USERS.get(uuid)
+        if (!user) throw new Error(`No test user for ${uuid}`)
+        const entry = { userId: user.id, username: user.name }
+        deps.state.plexUuidCache.set(uuid, entry)
+        deps.state.newFriends.set(uuid, {
+          ...entry,
+          watchlistId: uuid,
+          isPrimary: false,
+        })
+      }
+    }
+
+    function routedKeys() {
+      return vi
+        .mocked(routeEnrichedItemsForUser)
+        .mock.calls.map(([userId, items]) => [
+          userId,
+          items.map((item) => item.key),
+        ])
+    }
+
+    beforeEach(() => {
+      vi.mocked(syncSingleFriend)
+        .mockReset()
+        .mockImplementation(async ({ userId }) => ({
+          brandNewItems: [enriched(`old-${userId}`, userId)],
+          linkedItems: [enriched(`shared-${userId}`, userId)],
+          failedKeys: [],
+        }))
+    })
+
+    it('syncs and routes the older titles before the feed item', async () => {
+      remember('uuid-a')
+
+      expect(await processRssFriendsItems([feedItem], deps)).toEqual([])
+
+      expect(syncSingleFriend).toHaveBeenCalledExactlyOnceWith(
+        {
+          userId: 10,
+          username: 'friend-a',
+          watchlistId: 'uuid-a',
+          isPrimary: false,
+        },
+        deps,
+      )
+      expect(routedKeys()).toEqual([
+        [10, ['old-10', 'shared-10']],
+        [10, ['a1']],
+      ])
+      expect(checkInstanceHealth).toHaveBeenCalledTimes(1)
+      expect(deps.state.newFriends.size).toBe(0)
+    })
+
+    it('never syncs a known friend', async () => {
+      await processRssFriendsItems([feedItem], deps)
+
+      expect(syncSingleFriend).not.toHaveBeenCalled()
+      expect(routedKeys()).toEqual([[10, ['a1']]])
+    })
+
+    it('routes the feed item and retries a sync that throws', async () => {
+      remember('uuid-a')
+      vi.mocked(syncSingleFriend).mockRejectedValueOnce(new Error('plex down'))
+
+      expect(await processRssFriendsItems([feedItem], deps)).toEqual([feedItem])
+      expect(syncSingleFriend).toHaveBeenCalledTimes(1)
+      expect(routedKeys()).toEqual([[10, ['a1']]])
+      expect(deps.state.newFriends.has('uuid-a')).toBe(true)
+
+      vi.mocked(processItemsForUser).mockResolvedValue(processedResult([], []))
+      expect(await processRssFriendsItems([feedItem], deps)).toEqual([])
+      expect(routedKeys()).toEqual([
+        [10, ['a1']],
+        [10, ['old-10', 'shared-10']],
+      ])
+      expect(deps.state.newFriends.size).toBe(0)
+    })
+
+    it('routes the feed items and returns them all when some older keys fail', async () => {
+      remember('uuid-a')
+      vi.mocked(syncSingleFriend).mockResolvedValueOnce({
+        brandNewItems: [enriched('old-10', 10)],
+        linkedItems: [],
+        failedKeys: ['broken'],
+      })
+      const items = [feedItem, rssItem('a2', 'uuid-a')]
+
+      expect(await processRssFriendsItems(items, deps)).toEqual(items)
+
+      expect(routedKeys()).toEqual([
+        [10, ['old-10']],
+        [10, ['a1', 'a2']],
+      ])
+      expect(deps.state.newFriends.has('uuid-a')).toBe(true)
+    })
+
+    it('queues the older titles when instances are unavailable', async () => {
+      remember('uuid-a')
+      vi.mocked(checkInstanceHealth).mockResolvedValue({
+        available: false,
+        sonarrUnavailable: [1],
+        radarrUnavailable: [],
+        plexServerUnreachable: false,
+      })
+
+      expect(await processRssFriendsItems([feedItem], deps)).toEqual([])
+
+      expect(
+        vi
+          .mocked(queueForDeferredRouting)
+          .mock.calls.map(([, entry, context]) => [
+            context,
+            entry.items.map((item) => item.key),
+          ]),
+      ).toEqual([
+        ['rss-new-friend', ['old-10', 'shared-10']],
+        ['rss-friends', ['a1']],
+      ])
+      expect(routeEnrichedItemsForUser).not.toHaveBeenCalled()
+      expect(deps.state.newFriends.size).toBe(0)
+    })
+
+    it('syncs new friends outside the batch, and one failing does not affect the rest', async () => {
+      remember('uuid-b', 'uuid-c', 'uuid-a')
+      vi.mocked(syncSingleFriend).mockImplementation(async ({ userId }) => {
+        if (userId === 11) throw new Error('plex down')
+        return {
+          brandNewItems: [enriched(`old-${userId}`, userId)],
+          linkedItems: [],
+          failedKeys: [],
+        }
+      })
+
+      expect(await processRssFriendsItems([feedItem], deps)).toEqual([])
+
+      expect(routedKeys()).toEqual([
+        [10, ['old-10']],
+        [10, ['a1']],
+        [12, ['old-12']],
+      ])
+      expect([...deps.state.newFriends.keys()]).toEqual(['uuid-b'])
+    })
+
+    it('does not sync a failed author twice in one batch', async () => {
+      remember('uuid-a')
+      vi.mocked(syncSingleFriend).mockRejectedValue(new Error('plex down'))
+
+      await processRssFriendsItems([feedItem], deps)
+
+      expect(syncSingleFriend).toHaveBeenCalledTimes(1)
+    })
+
+    it('routes the feed item but leaves the older titles while a full sync runs', async () => {
+      remember('uuid-a', 'uuid-b')
+      deps.state.isReconciling = true
+
+      expect(await processRssFriendsItems([feedItem], deps)).toEqual([feedItem])
+
+      expect(syncSingleFriend).not.toHaveBeenCalled()
+      expect(routedKeys()).toEqual([[10, ['a1']]])
+      expect([...deps.state.newFriends.keys()]).toEqual(['uuid-a', 'uuid-b'])
+    })
+
+    it('drops a friend who was unfriended without syncing them', async () => {
+      remember('uuid-b')
+      deps.state.plexUuidCache.delete('uuid-b')
+
+      await processRssFriendsItems([feedItem], deps)
+
+      expect(syncSingleFriend).not.toHaveBeenCalled()
+      expect(deps.state.newFriends.size).toBe(0)
+    })
+
+    it.each([
+      ['an author', 'uuid-a'],
+      ['another new friend', 'uuid-b'],
+    ])(
+      'routes nothing more when the run ends while syncing %s',
+      async (_label, uuid) => {
+        remember(uuid)
+        vi.mocked(syncSingleFriend).mockImplementationOnce(
+          async ({ userId }) => {
+            deps.state.endRun()
+            deps.state.beginRun()
+            return {
+              brandNewItems: [enriched('old', userId)],
+              linkedItems: [],
+              failedKeys: [],
+            }
+          },
+        )
+
+        expect(await processRssFriendsItems([feedItem], deps)).toEqual([])
+
+        expect(routedKeys()).toEqual(uuid === 'uuid-a' ? [] : [[10, ['a1']]])
+        expect(queueForDeferredRouting).not.toHaveBeenCalled()
+        expect(updateAutoApprovalUserAttribution).not.toHaveBeenCalled()
+        expect(deps.state.newFriends.has(uuid)).toBe(true)
+      },
+    )
+
+    it('does not start a sync when the run ends during the lookup', async () => {
+      remember('uuid-a')
+      parts.lookupUserByUuid.mockImplementationOnce(async () => {
+        deps.state.endRun()
+        deps.state.beginRun()
+        return 10
+      })
+
+      expect(await processRssFriendsItems([feedItem], deps)).toEqual([])
+
+      expect(syncSingleFriend).not.toHaveBeenCalled()
+      expect(deps.state.newFriends.has('uuid-a')).toBe(true)
+    })
   })
 })

@@ -62,6 +62,7 @@ export async function reconcile(deps: WorkflowDeps): Promise<void> {
       handleRemovedFriend(removedFriend, deps)
     }
 
+    const waitingFriends = [...deps.state.newFriends.keys()]
     deps.logger.info('Starting full reconciliation')
     if (!deps.state.rssMode) {
       await etagPoller.establishAllBaselines(
@@ -76,6 +77,9 @@ export async function reconcile(deps: WorkflowDeps): Promise<void> {
     await syncWatchlistItems(deps)
     if (signal.aborted) return
 
+    for (const watchlistId of waitingFriends) {
+      deps.state.newFriends.delete(watchlistId)
+    }
     deps.state.lastSuccessfulSyncTime = Date.now()
     deps.logger.info('Full reconciliation completed')
   } finally {

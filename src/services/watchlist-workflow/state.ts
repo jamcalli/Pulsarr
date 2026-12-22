@@ -1,5 +1,6 @@
 import type { Config } from '@root/types/config.types.js'
 import type {
+  EtagUserInfo,
   FriendChangesResult,
   UserMapEntry,
 } from '@root/types/plex.types.js'
@@ -30,6 +31,8 @@ export class WorkflowState {
   rssFeedCache: RssFeedCacheManager | null = null
   deferredRoutingQueue: DeferredRoutingQueue | null = null
   plexUuidCache: Map<string, UserMapEntry> = new Map()
+  /** Friends an author lookup added, by watchlistId, kept until their own sync or a full sync finishes. */
+  newFriends: Map<string, EtagUserInfo> = new Map()
   rssCheckInterval: NodeJS.Timeout | null = null
   statusSyncDebounceTimer: NodeJS.Timeout | null = null
   reconciliationTimer: NodeJS.Timeout | null = null
@@ -86,6 +89,14 @@ export class WorkflowState {
   ): Promise<number | null> {
     const result = await lookupUserByUuidInCache(uuid, this.plexUuidCache, deps)
     this.plexUuidCache = result.cache
+    for (const friend of result.added) {
+      if (friend.watchlistId) this.newFriends.set(friend.watchlistId, friend)
+    }
+    if (result.userId === null && !result.complete) {
+      throw new Error(
+        `Could not look up RSS author ${uuid}, the Plex friend check was incomplete`,
+      )
+    }
     return result.userId
   }
 

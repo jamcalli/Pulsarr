@@ -1,5 +1,6 @@
 import type {
   CachedRssItem,
+  EtagUserInfo,
   Item,
   TokenWatchlistItem,
 } from '@root/types/plex.types.js'
@@ -7,6 +8,7 @@ import { processItemsForUser } from '@services/plex-watchlist/orchestration/unif
 import { pluralize } from '@utils/pluralize.js'
 import { recipientLabel } from '@utils/recipient-label.js'
 import { updateAutoApprovalUserAttribution } from '../attribution/approval-attributor.js'
+import { syncAndRouteNewFriend } from '../orchestration/new-friend-sync.js'
 import {
   checkInstanceHealth,
   queueForDeferredRouting,
@@ -14,6 +16,52 @@ import {
 import { routeEnrichedItemsForUser } from '../routing/item-router.js'
 import type { HealthCheckResult, WorkflowDeps } from '../types.js'
 import { enrichRssItems, rssItemsToRetry } from './enricher.js'
+
+/** Never throws. A friend whose sync fails or meets a running full sync stays remembered. */
+async function syncNewFriend(
+  watchlistId: string,
+  friend: EtagUserInfo,
+  health: HealthCheckResult,
+  deps: WorkflowDeps,
+): Promise<void> {
+  const { signal } = deps.state
+  // A full sync running alongside would route the same titles a second time
+  if (deps.state.isReconciling) return
+
+  try {
+    const failedKeys = await syncAndRouteNewFriend(
+      friend,
+      health,
+      'rss-new-friend',
+      deps,
+    )
+    if (signal.aborted || failedKeys.length > 0) return
+    deps.state.newFriends.delete(watchlistId)
+  } catch (error) {
+    deps.logger.error(
+      { error, userId: friend.userId, username: friend.username },
+      'Failed to sync new friend, retrying later',
+    )
+  }
+}
+
+async function syncOtherNewFriends(
+  batchAuthors: ReadonlyMap<string, CachedRssItem[]>,
+  health: HealthCheckResult,
+  deps: WorkflowDeps,
+): Promise<void> {
+  const { signal } = deps.state
+  for (const [watchlistId, friend] of deps.state.newFriends) {
+    if (signal.aborted) return
+    if (!deps.state.plexUuidCache.has(watchlistId)) {
+      deps.state.newFriends.delete(watchlistId)
+      continue
+    }
+    if (batchAuthors.has(watchlistId)) continue
+
+    await syncNewFriend(watchlistId, friend, health, deps)
+  }
+}
 
 /** Returns the items to retry. */
 async function processAuthorItems(
@@ -41,6 +89,13 @@ async function processAuthorItems(
     { userId, newItems: authorItems.length },
     `${authorItems.length} new ${pluralize(authorItems.length, 'item')} in the friends RSS feed for ${recipientLabel(user)}`,
   )
+
+  const newFriend = deps.state.newFriends.get(authorUuid)
+  if (newFriend) {
+    if (signal.aborted) return []
+    await syncNewFriend(authorUuid, newFriend, health, deps)
+    if (signal.aborted) return []
+  }
 
   const enrichment = await enrichRssItems(authorItems, userId, {
     logger: deps.logger,
@@ -156,9 +211,15 @@ export async function processRssFriendsItems(
   for (const [authorUuid, authorItems] of itemsByAuthor) {
     if (signal.aborted) return []
     try {
-      retries.push(
-        ...(await processAuthorItems(authorUuid, authorItems, health, deps)),
+      const failedItems = await processAuthorItems(
+        authorUuid,
+        authorItems,
+        health,
+        deps,
       )
+      // Retrying the items is what reruns the sync of a friend still remembered
+      const needsSync = deps.state.newFriends.has(authorUuid)
+      retries.push(...(needsSync ? authorItems : failedItems))
     } catch (error) {
       deps.logger.error(
         { error, authorUuid, itemCount: authorItems.length },
@@ -168,6 +229,7 @@ export async function processRssFriendsItems(
     }
   }
 
+  await syncOtherNewFriends(itemsByAuthor, health, deps)
   if (signal.aborted) return []
   await updateAutoApprovalUserAttribution(deps)
   deps.state.scheduleDebouncedStatusSync(deps)
