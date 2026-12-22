@@ -140,6 +140,9 @@ describe('TagsField', () => {
     ).toBeInTheDocument()
     expect(onCreate).toHaveBeenCalledWith('remux')
     await user.keyboard('{Escape}')
+    expect(
+      await screen.findByRole('button', { name: 'Remove remux' }),
+    ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onSubmit).toHaveBeenCalledWith(['12'])
   })
