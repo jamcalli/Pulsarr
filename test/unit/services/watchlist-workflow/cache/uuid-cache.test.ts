@@ -1,4 +1,4 @@
-import type { UserMapEntry } from '@root/types/plex.types.js'
+import type { EtagUserInfo, UserMapEntry } from '@root/types/plex.types.js'
 import {
   lookupUserByUuid,
   refreshPlexUuidCache,
@@ -8,8 +8,19 @@ import { describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '../../../../mocks/logger.js'
 import { createWorkflowDeps } from '../../../../mocks/watchlist-workflow-deps.js'
 
-function friendChanges(userMap: Map<string, UserMapEntry>, complete = true) {
-  return { added: [], removed: [], userMap, complete }
+function friendChanges(
+  userMap: Map<string, UserMapEntry>,
+  complete = true,
+  added: EtagUserInfo[] = [],
+) {
+  return { added, removed: [], userMap, complete }
+}
+
+const NEW_FRIEND: EtagUserInfo = {
+  userId: 9,
+  username: 'friend-b',
+  watchlistId: 'uuid-b',
+  isPrimary: false,
 }
 
 const KNOWN_FRIENDS = new Map<string, UserMapEntry>([
@@ -28,6 +39,7 @@ describe('lookupUserByUuid', () => {
 
     expect(result.userId).toBe(7)
     expect(result.cache).toBe(cache)
+    expect(result.added).toEqual([])
     expect(checkFriendChanges).not.toHaveBeenCalled()
   })
 
@@ -70,29 +82,44 @@ describe('lookupUserByUuid', () => {
     )
 
     expect(result.userId).toBeNull()
+    expect(result.complete).toBe(true)
     expect(result.cache.has('uuid-missing')).toBe(false)
   })
 
-  it('throws for a missing author when the refresh fails', async () => {
+  it('reports a missing author as unconfirmed when the refresh fails', async () => {
     const checkFriendChanges = vi
       .fn()
       .mockRejectedValue(new Error('plex unreachable'))
     const deps = createWorkflowDeps({ plexService: { checkFriendChanges } })
 
-    await expect(
-      lookupUserByUuid('uuid-missing', KNOWN_FRIENDS, deps),
-    ).rejects.toThrow('uuid-missing')
+    expect(await lookupUserByUuid('uuid-missing', KNOWN_FRIENDS, deps)).toEqual(
+      {
+        userId: null,
+        cache: KNOWN_FRIENDS,
+        added: [],
+        complete: false,
+      },
+    )
   })
 
-  it('throws for a missing author when the refresh is incomplete', async () => {
+  it('reports a missing author as unconfirmed but keeps the friends an incomplete refresh added', async () => {
     const checkFriendChanges = vi.fn(async () =>
-      friendChanges(new Map(), false),
+      friendChanges(
+        new Map([['uuid-b', { userId: 9, username: 'friend-b' }]]),
+        false,
+        [NEW_FRIEND],
+      ),
     )
     const deps = createWorkflowDeps({ plexService: { checkFriendChanges } })
 
-    await expect(
-      lookupUserByUuid('uuid-missing', KNOWN_FRIENDS, deps),
-    ).rejects.toThrow('uuid-missing')
+    const result = await lookupUserByUuid('uuid-missing', KNOWN_FRIENDS, deps)
+
+    expect(result).toMatchObject({
+      userId: null,
+      added: [NEW_FRIEND],
+      complete: false,
+    })
+    expect([...result.cache.keys()]).toEqual(['uuid-a', 'uuid-b'])
   })
 
   it('returns an author that an incomplete refresh did find', async () => {
@@ -132,6 +159,17 @@ describe('refreshPlexUuidCache', () => {
     expect([...refreshed.cache.keys()]).toEqual(['uuid-b', 'uuid-c'])
   })
 
+  it('returns the friends the check added', async () => {
+    const checkFriendChanges = vi.fn(async () =>
+      friendChanges(new Map(), true, [NEW_FRIEND]),
+    )
+    const deps = createWorkflowDeps({ plexService: { checkFriendChanges } })
+
+    const refreshed = await refreshPlexUuidCache(new Map(), deps)
+
+    expect(refreshed.added).toEqual([NEW_FRIEND])
+  })
+
   it('returns the current cache as incomplete when the check throws', async () => {
     const checkFriendChanges = vi
       .fn()
@@ -140,7 +178,11 @@ describe('refreshPlexUuidCache', () => {
 
     const refreshed = await refreshPlexUuidCache(KNOWN_FRIENDS, deps)
 
-    expect(refreshed).toEqual({ cache: KNOWN_FRIENDS, complete: false })
+    expect(refreshed).toEqual({
+      cache: KNOWN_FRIENDS,
+      added: [],
+      complete: false,
+    })
   })
 })
 

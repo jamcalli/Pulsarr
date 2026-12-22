@@ -1,5 +1,6 @@
 import type {
   CachedRssItem,
+  EtagUserInfo,
   Item,
   TokenWatchlistItem,
 } from '@root/types/plex.types.js'
@@ -7,6 +8,7 @@ import { processItemsForUser } from '@services/plex-watchlist/orchestration/unif
 import { pluralize } from '@utils/pluralize.js'
 import { recipientLabel } from '@utils/recipient-label.js'
 import { updateAutoApprovalUserAttribution } from '../attribution/approval-attributor.js'
+import { syncAndRouteNewFriend } from '../orchestration/new-friend-sync.js'
 import {
   checkInstanceHealth,
   queueForDeferredRouting,
@@ -14,6 +16,52 @@ import {
 import { routeEnrichedItemsForUser } from '../routing/item-router.js'
 import type { HealthCheckResult, WorkflowDeps } from '../types.js'
 import { enrichRssItems, rssItemsToRetry } from './enricher.js'
+
+/** False means the friend stays remembered and needs another sync. */
+async function syncNewFriend(
+  watchlistId: string,
+  friend: EtagUserInfo,
+  health: HealthCheckResult,
+  deps: WorkflowDeps,
+): Promise<boolean> {
+  const { signal } = deps.state
+  const failedKeys = await syncAndRouteNewFriend(
+    friend,
+    health,
+    'rss-new-friend',
+    deps,
+  )
+  if (signal.aborted || failedKeys.length > 0) return false
+
+  deps.state.newFriends.delete(watchlistId)
+  return true
+}
+
+/** Never throws. A friend whose sync fails stays remembered for the next batch. */
+async function syncOtherNewFriends(
+  batchAuthors: ReadonlyMap<string, CachedRssItem[]>,
+  health: HealthCheckResult,
+  deps: WorkflowDeps,
+): Promise<void> {
+  const { signal } = deps.state
+  for (const [watchlistId, friend] of deps.state.newFriends) {
+    if (signal.aborted || deps.state.isReconciling) return
+    if (!deps.state.plexUuidCache.has(watchlistId)) {
+      deps.state.newFriends.delete(watchlistId)
+      continue
+    }
+    if (batchAuthors.has(watchlistId)) continue
+
+    try {
+      await syncNewFriend(watchlistId, friend, health, deps)
+    } catch (error) {
+      deps.logger.error(
+        { error, userId: friend.userId, username: friend.username },
+        'Failed to sync new friend, retrying with the next friends RSS batch',
+      )
+    }
+  }
+}
 
 /** Returns the items to retry. */
 async function processAuthorItems(
@@ -41,6 +89,17 @@ async function processAuthorItems(
     { userId, newItems: authorItems.length },
     `${authorItems.length} new ${pluralize(authorItems.length, 'item')} in the friends RSS feed for ${recipientLabel(user)}`,
   )
+
+  const newFriend = deps.state.newFriends.get(authorUuid)
+  if (newFriend) {
+    if (signal.aborted) return []
+    // A full sync running alongside would route the same titles a second time
+    if (deps.state.isReconciling) return authorItems
+
+    const synced = await syncNewFriend(authorUuid, newFriend, health, deps)
+    if (signal.aborted) return []
+    if (!synced) return authorItems
+  }
 
   const enrichment = await enrichRssItems(authorItems, userId, {
     logger: deps.logger,
@@ -168,6 +227,7 @@ export async function processRssFriendsItems(
     }
   }
 
+  await syncOtherNewFriends(itemsByAuthor, health, deps)
   if (signal.aborted) return []
   await updateAutoApprovalUserAttribution(deps)
   deps.state.scheduleDebouncedStatusSync(deps)
