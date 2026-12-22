@@ -1,5 +1,5 @@
-import type { LayoutTab } from '@fumadocs/base-ui/layouts/shared'
-import { DocsLayout } from '@fumadocs/base-ui/layouts/spacious'
+import type { LayoutTab } from 'fumadocs-ui/layouts/shared'
+import { DocsLayout } from 'fumadocs-ui/layouts/spacious'
 import type { ReactNode } from 'react'
 import { baseOptions } from '@/lib/layout.shared'
 import { source } from '@/lib/source'

@@ -1,4 +1,5 @@
 'use client'
+import { useStaticSearch } from 'fumadocs-core/search/client'
 import {
   SearchDialog,
   SearchDialogClose,
@@ -9,8 +10,7 @@ import {
   SearchDialogList,
   SearchDialogOverlay,
   type SharedProps,
-} from '@fumadocs/base-ui/components/dialog/search'
-import { useStaticSearch } from 'fumadocs-core/search/client'
+} from 'fumadocs-ui/components/dialog/search'
 import { basePath } from '@/lib/shared'
 
 export default function DefaultSearchDialog(props: SharedProps) {

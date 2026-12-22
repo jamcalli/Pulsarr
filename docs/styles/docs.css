@@ -1,9 +1,9 @@
 @import "tailwindcss";
 @import "./globals.css";
 @import "./fonts.css";
-@import "@fumadocs/base-ui/css/lib/default-colors.css";
-@import "@fumadocs/base-ui/css/generated/spacious.css";
-@import "@fumadocs/base-ui/css/preset.css";
+@import "fumadocs-ui/css/lib/default-colors.css";
+@import "fumadocs-ui/css/generated/spacious.css";
+@import "fumadocs-ui/css/preset.css";
 @import "fumadocs-openapi/css/preset.css";
 
 /* Our raw tokens are not shadcn-named, so Fumadocs colors read the theme layer instead. */
