@@ -69,7 +69,7 @@ describe('EtagPoller config access', () => {
     expect(conditional).toEqual([false, false])
   })
 
-  it('discards bulk baselines when the token changes before the first bulk check', async () => {
+  it('discards bulk baselines when the token changes before the first check', async () => {
     let config = { plexTokens: ['token-old'] } as Config
     const poller = new EtagPoller(() => config, createMockLogger())
     const conditional: boolean[] = []
@@ -79,9 +79,13 @@ describe('EtagPoller config access', () => {
     expect(poller.getCache().has('primary:1')).toBe(true)
 
     config = { plexTokens: ['token-new'] } as Config
-    const results = await poller.checkAllEtags(1, [])
+    const result = await poller.checkUser({
+      userId: 1,
+      username: 'primary',
+      isPrimary: true,
+    })
 
-    expect(results).toEqual([])
+    expect(result.changed).toBe(false)
     expect(tokens).toEqual(['token-old', 'token-new'])
     expect(conditional).toEqual([false, false])
   })

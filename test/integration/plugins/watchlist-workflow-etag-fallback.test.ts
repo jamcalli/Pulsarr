@@ -1,4 +1,3 @@
-import type { EtagPollResult } from '@root/types/plex.types.js'
 import { EtagPoller } from '@services/plex-watchlist/etag/etag-poller.js'
 import { runPeriodicReconciliation } from '@services/watchlist-workflow/lifecycle/reconciliation-tick.js'
 import { WatchlistWorkflowService } from '@services/watchlist-workflow.service.js'
@@ -20,6 +19,7 @@ import {
   initializeTestDatabase,
   resetDatabase,
 } from '../../helpers/database.js'
+import { createDeferred } from '../../helpers/deferred.js'
 import {
   seedAll,
   useArrHandlers,
@@ -27,6 +27,23 @@ import {
   workflowState,
 } from '../../helpers/watchlist-workflow.js'
 import { server } from '../../setup/msw-setup.js'
+
+const WATCHLIST_URL =
+  'https://discover.provider.plex.tv/library/sections/watchlist/all'
+
+const POLL_CYCLE_MS = 5 * 60 * 1000
+
+function watchlistReply(key: string, title: string) {
+  return HttpResponse.json(
+    {
+      MediaContainer: {
+        totalSize: 1,
+        Metadata: [{ ratingKey: key, title, type: 'movie' }],
+      },
+    },
+    { headers: { etag: `W/"${key}"` } },
+  )
+}
 
 describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
   let app: FastifyInstance | undefined
@@ -137,7 +154,7 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
     expect(workflowState(service).reconciliationTimer).not.toBeNull()
   })
 
-  it('drops an in-flight etag reconcile when the service stops mid-poll', async () => {
+  it('drops the result of a staggered poll when the service stops while it is in flight', async () => {
     const knex = getTestDatabase()
     await seedAll(knex)
     await patchConfigSettings(knex, { _isReady: false })
@@ -181,38 +198,41 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
       .spyOn(app.contentRouter, 'routeContent')
       .mockResolvedValue({ routedInstances: [], routingDetails: [] })
 
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+      shouldAdvanceTime: true,
+    })
+
     service = new WatchlistWorkflowService(app.log, app, 50)
     await service.startWorkflow()
 
-    const change: EtagPollResult = {
-      changed: true,
-      userId: 1,
-      isPrimary: true,
-      newItems: [
-        { id: 'stopped-movie', title: 'Stopped Movie', type: 'movie' },
-      ],
-    }
-    vi.spyOn(EtagPoller.prototype, 'checkAllEtags').mockImplementationOnce(
-      async () => {
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        return [change]
-      },
+    const pollStarted = createDeferred<void>()
+    const pollReply = createDeferred<void>()
+    server.use(
+      http.get(WATCHLIST_URL, async () => {
+        pollStarted.resolve()
+        await pollReply.promise
+        return watchlistReply('stopped-movie', 'Stopped Movie')
+      }),
     )
+    const checkUser = vi.spyOn(EtagPoller.prototype, 'checkUser')
 
-    const reconciling = service.reconcile({ mode: 'etag' })
+    await vi.advanceTimersByTimeAsync(POLL_CYCLE_MS)
+    await pollStarted.promise
+    vi.useRealTimers()
 
-    await new Promise((resolve) => setTimeout(resolve, 50))
     await service.stop()
     service = undefined
-
-    await reconciling
+    pollReply.resolve()
+    await checkUser.mock.results[0].value
+    await new Promise((resolve) => setTimeout(resolve, 300))
 
     expect(routeContent).not.toHaveBeenCalled()
     const rows = await knex('watchlist_items').where({ key: 'stopped-movie' })
     expect(rows).toHaveLength(0)
   })
 
-  it('drains queued etag changes once Sonarr recovers', async () => {
+  it('queues items polled while Sonarr is down and routes them once it recovers', async () => {
     const knex = getTestDatabase()
     await seedAll(knex)
     await patchConfigSettings(knex, { _isReady: false })
@@ -256,7 +276,10 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
       .spyOn(app.contentRouter, 'routeContent')
       .mockResolvedValue({ routedInstances: [], routingDetails: [] })
 
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+      shouldAdvanceTime: true,
+    })
 
     service = new WatchlistWorkflowService(app.log, app, 50)
     await service.startWorkflow()
@@ -265,22 +288,20 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
       http.get('http://test-sonarr:8989/api/v3/system/status', () =>
         HttpResponse.json({}, { status: 503 }),
       ),
+      http.get(WATCHLIST_URL, () =>
+        watchlistReply('deferred-movie', 'Deferred Movie'),
+      ),
     )
+    const queue = workflowState(service).deferredRoutingQueue
 
-    const change: EtagPollResult = {
-      changed: true,
-      userId: 1,
-      isPrimary: true,
-      newItems: [
-        { id: 'deferred-movie', title: 'Deferred Movie', type: 'movie' },
-      ],
-    }
-    vi.spyOn(EtagPoller.prototype, 'checkAllEtags').mockResolvedValueOnce([
-      change,
-    ])
+    await vi.advanceTimersByTimeAsync(POLL_CYCLE_MS)
+    await vi.waitFor(() => expect(queue?.getQueueSize()).toBe(1), {
+      timeout: 10_000,
+    })
 
-    await service.reconcile({ mode: 'etag' })
-
+    expect(
+      await knex('watchlist_items').where({ key: 'deferred-movie' }),
+    ).toHaveLength(1)
     expect(routeContent).not.toHaveBeenCalled()
 
     server.use(
@@ -293,17 +314,9 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
     await vi.advanceTimersByTimeAsync(2 * 60 * 1000)
     vi.useRealTimers()
 
-    await vi.waitFor(
-      async () => {
-        const rows = await knex('watchlist_items').where({
-          key: 'deferred-movie',
-        })
-        expect(rows).toHaveLength(1)
-      },
-      { timeout: 10_000 },
-    )
-
-    expect(routeContent).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(routeContent).toHaveBeenCalledTimes(1), {
+      timeout: 10_000,
+    })
     expect(routeContent).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Deferred Movie', type: 'movie' }),
       'deferred-movie',

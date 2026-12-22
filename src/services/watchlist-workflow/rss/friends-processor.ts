@@ -106,7 +106,6 @@ async function processAuthorItems(
         logger: deps.logger,
       },
       {
-        type: 'items',
         userId,
         items: allItems,
       },
@@ -150,7 +149,6 @@ export async function processRssFriendsItems(
     radarrManager: deps.radarrManager,
     plexServerService: deps.fastify.plexServerService,
     skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-    deferredRoutingQueue: deps.state.deferredRoutingQueue,
     logger: deps.logger,
   })
 

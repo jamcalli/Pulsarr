@@ -47,7 +47,6 @@ export async function handleStaggeredPollResult(
     radarrManager: deps.radarrManager,
     plexServerService: deps.fastify.plexServerService,
     skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-    deferredRoutingQueue: deps.state.deferredRoutingQueue,
     logger: deps.logger,
   })
 
@@ -97,7 +96,6 @@ export async function handleStaggeredPollResult(
 
     if (allItems.length > 0) {
       deps.state.deferredRoutingQueue.enqueue({
-        type: 'items',
         userId: result.userId,
         items: allItems,
       })
@@ -136,7 +134,6 @@ export async function refreshFriendsForStaggeredPolling(
             radarrManager: deps.radarrManager,
             plexServerService: deps.fastify.plexServerService,
             skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-            deferredRoutingQueue: deps.state.deferredRoutingQueue,
             logger: deps.logger,
           })
         : null
@@ -191,7 +188,6 @@ export async function refreshFriendsForStaggeredPolling(
                 logger: deps.logger,
               },
               {
-                type: 'items',
                 userId: newFriend.userId,
                 items: allItemsToRoute,
               },

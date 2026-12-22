@@ -138,58 +138,6 @@ export class EtagPoller {
     )
   }
 
-  async checkAllEtags(
-    primaryUserId: number,
-    friends: EtagUserInfo[],
-  ): Promise<EtagPollResult[]> {
-    const token = this.getConfig().plexTokens?.[0]
-    if (!token) {
-      this.log.warn('Cannot check watchlists: no Plex token configured')
-      return []
-    }
-    this.adoptToken(token)
-
-    const results: EtagPollResult[] = []
-
-    const primaryResult = await this.checkPrimary(token, primaryUserId)
-    if (primaryResult.changed || primaryResult.error) {
-      results.push(primaryResult)
-    }
-
-    const limit = pLimit(2)
-    const friendsWithWatchlist = friends.filter(
-      (user): user is EtagUserInfo & { watchlistId: string } =>
-        typeof user.watchlistId === 'string',
-    )
-    const friendResults = await Promise.all(
-      friendsWithWatchlist.map((user) =>
-        limit(async () => {
-          const friend: Friend = {
-            watchlistId: user.watchlistId,
-            username: user.username,
-            userId: user.userId,
-          }
-          return this.checkFriend(token, friend, user.userId)
-        }),
-      ),
-    )
-
-    for (const result of friendResults) {
-      if (result.changed || result.error) {
-        results.push(result)
-      }
-    }
-
-    const changedCount = results.filter((r) => r.changed).length
-    const errorCount = results.filter((r) => r.error).length
-    this.log.debug(
-      { changedCount, errorCount, totalChecked: 1 + friends.length },
-      'Watchlist change check completed',
-    )
-
-    return results
-  }
-
   getCachedItems(user: EtagUserInfo): EtagPollItem[] {
     return this.cache.get(this.cacheKey(user))?.items ?? []
   }

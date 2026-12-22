@@ -7,8 +7,6 @@ import { createWorkflowDeps } from '../../../../mocks/watchlist-workflow-deps.js
 
 vi.mock('@services/plex-watchlist/orchestration/unified-processor.js', () => ({
   processItemsForUser: vi.fn(async () => ({
-    brandNewCount: 0,
-    linkedCount: 0,
     processedItems: [],
     linkedItems: [],
     failedKeys: [],
@@ -90,8 +88,6 @@ function processedResult(
   failedKeys: string[] = [],
 ) {
   return {
-    brandNewCount: processed.length,
-    linkedCount: linked.length,
     processedItems: processed,
     linkedItems: linked,
     failedKeys,
@@ -219,7 +215,6 @@ describe('processRssSelfItems', () => {
     await processRssSelfItems([rssItem('a')], deps)
 
     expect(vi.mocked(queueForDeferredRouting).mock.calls[0][1]).toEqual({
-      type: 'items',
       userId: PRIMARY_USER.id,
       items: [processed],
     })

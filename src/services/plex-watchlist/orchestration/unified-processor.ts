@@ -20,8 +20,6 @@ export interface ProcessItemsInput {
 }
 
 export interface ProcessItemsResult {
-  brandNewCount: number
-  linkedCount: number
   processedItems: WatchlistItem[]
   linkedItems: WatchlistItem[]
   /** Items neither saved nor routable yet, because the lookup or the link failed */
@@ -58,8 +56,6 @@ export async function processItemsForUser(
 
   if (items.length === 0) {
     return {
-      brandNewCount: 0,
-      linkedCount: 0,
       processedItems: [],
       linkedItems: [],
       failedKeys: [],
@@ -79,8 +75,6 @@ export async function processItemsForUser(
       'No valid keys found in items, skipping',
     )
     return {
-      brandNewCount: 0,
-      linkedCount: 0,
       processedItems: [],
       linkedItems: [],
       failedKeys: [],
@@ -153,8 +147,6 @@ export async function processItemsForUser(
   )
 
   return {
-    brandNewCount,
-    linkedCount: linkedItems.length,
     processedItems,
     linkedItems,
     failedKeys,

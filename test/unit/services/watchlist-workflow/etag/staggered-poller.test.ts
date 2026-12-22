@@ -14,8 +14,6 @@ import { createWorkflowDeps } from '../../../../mocks/watchlist-workflow-deps.js
 
 vi.mock('@services/plex-watchlist/orchestration/unified-processor.js', () => ({
   processItemsForUser: vi.fn(async () => ({
-    brandNewCount: 0,
-    linkedCount: 0,
     processedItems: [],
     linkedItems: [],
     failedKeys: [],
@@ -101,8 +99,6 @@ function processedResult(
   failedKeys: string[] = [],
 ) {
   return {
-    brandNewCount: processed.length,
-    linkedCount: linked.length,
     processedItems: processed,
     linkedItems: linked,
     failedKeys,
@@ -244,7 +240,6 @@ describe('handleStaggeredPollResult', () => {
 
     expect(processItemsForUser).toHaveBeenCalledTimes(1)
     expect(parts.enqueue).toHaveBeenCalledWith({
-      type: 'items',
       userId: USER.id,
       items: [processed, linked],
     })
@@ -479,7 +474,6 @@ describe('refreshFriendsForStaggeredPolling', () => {
     await refreshFriendsForStaggeredPolling(deps)
 
     expect(vi.mocked(queueForDeferredRouting).mock.calls[0][1]).toEqual({
-      type: 'items',
       userId: 11,
       items: [enrichedItem('brand-new'), enrichedItem('linked')],
     })

@@ -1,21 +1,15 @@
 import type { User } from '@root/types/config.types.js'
-import type {
-  EtagPollResult,
-  Item,
-  TemptRssWatchlistItem,
-  TokenWatchlistItem,
-} from '@root/types/plex.types.js'
+import type { Item, TemptRssWatchlistItem } from '@root/types/plex.types.js'
 import type { Item as RadarrItem } from '@root/types/radarr.types.js'
 import type { Item as SonarrItem } from '@root/types/sonarr.types.js'
 import { SYSTEM_USER_ID } from '@services/database/methods/watchlist-exclusion.js'
-import { processItemsForUser } from '@services/plex-watchlist/orchestration/unified-processor.js'
 import {
   extractTmdbId,
   extractTvdbId,
   parseGenres,
   parseGuids,
 } from '@utils/guid-handler.js'
-import type { ContentRoutingDeps, WorkflowDeps } from '../types.js'
+import type { ContentRoutingDeps } from '../types.js'
 import {
   type RouteContentResult,
   routeMovie,
@@ -198,7 +192,7 @@ export async function routeEnrichedItemsForUser(
         deferredRoutingQueue: deps.state.deferredRoutingQueue,
         logger: deps.logger,
       },
-      { type: 'items', userId, items },
+      { userId, items },
       'routing-context-failed',
     )
     if (!queued) throw error
@@ -251,80 +245,8 @@ export async function routeEnrichedItemsForUser(
         deferredRoutingQueue: deps.state.deferredRoutingQueue,
         logger: deps.logger,
       },
-      { type: 'items', userId, items: deferred },
+      { userId, items: deferred },
       'plex-unreachable',
     )
-  }
-}
-
-export async function routeNewItemsForUser(
-  change: EtagPollResult,
-  deps: WorkflowDeps,
-): Promise<void> {
-  const { signal } = deps.state
-  if (signal.aborted) return
-
-  const { userId, newItems } = change
-
-  if (newItems.length === 0) return
-
-  const user = await deps.db.getUser(userId)
-  if (signal.aborted) return
-  if (!user) {
-    deps.logger.warn({ userId }, 'User not found for routing new items')
-    return
-  }
-
-  if (!user.can_sync) {
-    deps.logger.debug(
-      { userId, username: user.name, itemCount: newItems.length },
-      'Skipping items for user with sync disabled',
-    )
-    return
-  }
-
-  deps.logger.debug(
-    { userId, username: user.name, itemCount: newItems.length },
-    'Processing new items for user',
-  )
-
-  const tokenItems: TokenWatchlistItem[] = newItems.map((etagItem) => ({
-    id: etagItem.id,
-    title: etagItem.title,
-    type: etagItem.type.toLowerCase(),
-    user_id: userId,
-    status: 'pending' as const,
-    key: etagItem.id,
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }))
-
-  const { brandNewCount, linkedCount, processedItems, linkedItems } =
-    await processItemsForUser(
-      {
-        user: {
-          userId,
-          username: user.name,
-          watchlistId: '',
-        },
-        items: tokenItems,
-      },
-      deps.itemProcessorDeps,
-    )
-  if (signal.aborted) return
-
-  const allItemsToRoute = [...processedItems, ...linkedItems]
-
-  if (allItemsToRoute.length > 0) {
-    deps.logger.debug(
-      {
-        username: user.name,
-        newItems: brandNewCount,
-        linkedItems: linkedCount,
-      },
-      'Routing items for user',
-    )
-
-    await routeEnrichedItemsForUser(userId, allItemsToRoute, deps)
   }
 }

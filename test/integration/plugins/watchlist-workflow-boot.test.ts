@@ -131,7 +131,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
     const state = workflowState(app.watchlistWorkflow)
     state.beginRun()
     try {
-      await app.watchlistWorkflow.reconcile({ mode: 'full' })
+      await app.watchlistWorkflow.reconcile()
     } finally {
       state.endRun()
     }
@@ -165,7 +165,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
     state.beginRun()
     state.status = 'running'
     try {
-      await booted.watchlistWorkflow.reconcile({ mode: 'full' })
+      await booted.watchlistWorkflow.reconcile()
 
       expect(state.reconciliationTimer).not.toBeNull()
     } finally {
@@ -180,7 +180,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
     const state = workflowState(booted.watchlistWorkflow)
     state.beginRun()
     try {
-      await booted.watchlistWorkflow.reconcile({ mode: 'full' })
+      await booted.watchlistWorkflow.reconcile()
 
       expect(state.reconciliationTimer).toBeNull()
     } finally {

@@ -36,7 +36,6 @@ export async function processRssSelfItems(
     radarrManager: deps.radarrManager,
     plexServerService: deps.fastify.plexServerService,
     skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-    deferredRoutingQueue: deps.state.deferredRoutingQueue,
     logger: deps.logger,
   })
 
@@ -103,7 +102,6 @@ export async function processRssSelfItems(
         logger: deps.logger,
       },
       {
-        type: 'items',
         userId: primaryUser.id,
         items: allItems,
       },

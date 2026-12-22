@@ -1,9 +1,4 @@
-import type {
-  EtagUserInfo,
-  Friend,
-  FriendChangesResult,
-  Item,
-} from '@root/types/plex.types.js'
+import type { EtagUserInfo, Friend, Item } from '@root/types/plex.types.js'
 import { getOthersWatchlist } from '@services/plex-watchlist/fetching/watchlist-fetcher.js'
 import {
   linkExistingItemsOrCollect,
@@ -22,108 +17,9 @@ import {
   categorizeItems,
   type ItemCategorizerDeps,
 } from '@services/plex-watchlist/sync/item-categorizer.js'
-import { updateAutoApprovalUserAttribution } from '../attribution/approval-attributor.js'
-import { checkHealthAndQueueIfUnavailable } from '../routing/health-checker.js'
-import { routeEnrichedItemsForUser } from '../routing/item-router.js'
 import type { WorkflowDeps } from '../types.js'
 
-export interface NewFriendHandlerResult {
-  success: boolean
-  itemsRouted: number
-  error?: Error
-}
-
-/** Never throws; a failed sync comes back as success false with the error. */
-export async function handleNewFriendEtagMode(
-  newFriend: EtagUserInfo,
-  deps: WorkflowDeps,
-): Promise<NewFriendHandlerResult> {
-  deps.logger.debug(
-    { userId: newFriend.userId, username: newFriend.username },
-    'New friend detected',
-  )
-  const { signal } = deps.state
-
-  try {
-    const { brandNewItems, linkedItems } = await syncSingleFriend(
-      newFriend,
-      deps,
-    )
-    if (signal.aborted) return { success: false, itemsRouted: 0 }
-
-    const allItemsToRoute = [...brandNewItems, ...linkedItems]
-
-    if (allItemsToRoute.length > 0) {
-      const { health, shouldRoute } = await checkHealthAndQueueIfUnavailable(
-        {
-          sonarrManager: deps.sonarrManager,
-          radarrManager: deps.radarrManager,
-          plexServerService: deps.fastify.plexServerService,
-          skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-          deferredRoutingQueue: deps.state.deferredRoutingQueue,
-          logger: deps.logger,
-        },
-        {
-          type: 'items',
-          userId: newFriend.userId,
-          items: allItemsToRoute,
-        },
-        'new-friend',
-      )
-      if (signal.aborted) return { success: false, itemsRouted: 0 }
-
-      if (!shouldRoute) {
-        deps.logger.warn(
-          {
-            userId: newFriend.userId,
-            username: newFriend.username,
-            itemCount: allItemsToRoute.length,
-            sonarrUnavailable: health.sonarrUnavailable,
-            radarrUnavailable: health.radarrUnavailable,
-            plexServerUnreachable: health.plexServerUnreachable,
-          },
-          'Some instances unavailable, queued new friend items for deferred routing',
-        )
-      } else {
-        deps.logger.debug(
-          {
-            userId: newFriend.userId,
-            brandNew: brandNewItems.length,
-            linked: linkedItems.length,
-            total: allItemsToRoute.length,
-          },
-          'Routing new friend watchlist items (brand new + linked)',
-        )
-
-        await routeEnrichedItemsForUser(newFriend.userId, allItemsToRoute, deps)
-        if (signal.aborted) return { success: false, itemsRouted: 0 }
-
-        await updateAutoApprovalUserAttribution(deps)
-        deps.state.scheduleDebouncedStatusSync(deps)
-      }
-    }
-
-    if (signal.aborted) return { success: false, itemsRouted: 0 }
-    // Baseline only after a successful sync, otherwise the failed items are never seen again
-    if (deps.state.etagPoller) {
-      await deps.state.etagPoller.establishBaseline(newFriend)
-    }
-
-    return { success: true, itemsRouted: allItemsToRoute.length }
-  } catch (error) {
-    deps.logger.error(
-      { userId: newFriend.userId, username: newFriend.username, error },
-      'Failed to sync new friend - will retry on next full reconciliation',
-    )
-    return {
-      success: false,
-      itemsRouted: 0,
-      error: error instanceof Error ? error : new Error(String(error)),
-    }
-  }
-}
-
-export async function handleNewFriendFullMode(
+export async function handleNewFriend(
   newFriend: EtagUserInfo,
   deps: Pick<WorkflowDeps, 'logger' | 'state'>,
 ): Promise<void> {
@@ -151,28 +47,6 @@ export function handleRemovedFriend(
       removedFriend.userId,
       removedFriend.watchlistId,
     )
-  }
-}
-
-/** Updates the plexUuid cache before handling added and removed friends. */
-export async function processFriendChanges(
-  params: FriendChangesResult & { mode: 'full' | 'etag' },
-  deps: WorkflowDeps,
-): Promise<void> {
-  const { added, removed, mode } = params
-
-  deps.state.updatePlexUuidCache(params, deps.logger)
-
-  for (const newFriend of added) {
-    if (mode === 'etag') {
-      await handleNewFriendEtagMode(newFriend, deps)
-    } else {
-      await handleNewFriendFullMode(newFriend, deps)
-    }
-  }
-
-  for (const removedFriend of removed) {
-    handleRemovedFriend(removedFriend, deps)
   }
 }
 

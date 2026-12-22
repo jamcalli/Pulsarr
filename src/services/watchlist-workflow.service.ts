@@ -168,7 +168,7 @@ export class WatchlistWorkflowService {
 
       try {
         this.log.debug('Starting initial full reconciliation')
-        await this.reconcile({ mode: 'full' })
+        await this.reconcile()
         if (signal.aborted) return false
         schedulePeriodicReconciliation(this.deps)
       } catch (syncError) {
@@ -277,16 +277,12 @@ export class WatchlistWorkflowService {
   }
 
   /** A full sync clears the pending periodic reconciliation, so this arms the next one when the workflow is running. */
-  async reconcile(options: { mode: 'full' | 'etag' }): Promise<void> {
+  async reconcile(): Promise<void> {
     const { signal } = this.state
     try {
-      await reconcileModule(options, this.deps)
+      await reconcileModule(this.deps)
     } finally {
-      if (
-        options.mode === 'full' &&
-        this.state.status === 'running' &&
-        !signal.aborted
-      ) {
+      if (this.state.status === 'running' && !signal.aborted) {
         schedulePeriodicReconciliation(this.deps)
       }
     }
