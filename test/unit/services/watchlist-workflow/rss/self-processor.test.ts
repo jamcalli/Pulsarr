@@ -11,6 +11,7 @@ vi.mock('@services/plex-watchlist/orchestration/unified-processor.js', () => ({
     linkedCount: 0,
     processedItems: [],
     linkedItems: [],
+    failedKeys: [],
   })),
 }))
 
@@ -35,9 +36,15 @@ vi.mock(
   }),
 )
 
-vi.mock('@services/watchlist-workflow/rss/enricher.js', () => ({
-  enrichRssItems: vi.fn(async (): Promise<Item[]> => []),
-}))
+vi.mock(
+  '@services/watchlist-workflow/rss/enricher.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('@services/watchlist-workflow/rss/enricher.js')
+    >()),
+    enrichRssItems: vi.fn(),
+  }),
+)
 
 import { processItemsForUser } from '@services/plex-watchlist/orchestration/unified-processor.js'
 import { updateAutoApprovalUserAttribution } from '@services/watchlist-workflow/attribution/approval-attributor.js'
@@ -77,12 +84,17 @@ function enriched(key: string, userId: number): Item {
   }
 }
 
-function processedResult(processed: Item[], linked: Item[]) {
+function processedResult(
+  processed: Item[],
+  linked: Item[],
+  failedKeys: string[] = [],
+) {
   return {
     brandNewCount: processed.length,
     linkedCount: linked.length,
     processedItems: processed,
     linkedItems: linked,
+    failedKeys,
   }
 }
 
@@ -123,7 +135,7 @@ describe('processRssSelfItems', () => {
       radarrUnavailable: [],
       plexServerUnreachable: false,
     })
-    vi.mocked(enrichRssItems).mockResolvedValue([])
+    vi.mocked(enrichRssItems).mockResolvedValue({ enriched: [], failed: [] })
     vi.mocked(processItemsForUser).mockResolvedValue(processedResult([], []))
 
     const created = createDeps()
@@ -147,9 +159,12 @@ describe('processRssSelfItems', () => {
   })
 
   it('processes and routes enriched items', async () => {
-    vi.mocked(enrichRssItems).mockResolvedValue([
-      enriched('rk-1', PRIMARY_USER.id),
-    ])
+    vi.mocked(enrichRssItems).mockResolvedValue({
+      enriched: [
+        { item: enriched('rk-1', PRIMARY_USER.id), source: rssItem('a') },
+      ],
+      failed: [],
+    })
     const processed = enriched('processed', PRIMARY_USER.id)
     const linked = enriched('linked', PRIMARY_USER.id)
     vi.mocked(processItemsForUser).mockResolvedValue(
@@ -184,9 +199,12 @@ describe('processRssSelfItems', () => {
   })
 
   it('queues for deferred routing when instances are unavailable', async () => {
-    vi.mocked(enrichRssItems).mockResolvedValue([
-      enriched('rk-1', PRIMARY_USER.id),
-    ])
+    vi.mocked(enrichRssItems).mockResolvedValue({
+      enriched: [
+        { item: enriched('rk-1', PRIMARY_USER.id), source: rssItem('a') },
+      ],
+      failed: [],
+    })
     const processed = enriched('processed', PRIMARY_USER.id)
     vi.mocked(processItemsForUser).mockResolvedValue(
       processedResult([processed], []),
@@ -210,9 +228,12 @@ describe('processRssSelfItems', () => {
   })
 
   it('stays cancelled when a new run opens during processing', async () => {
-    vi.mocked(enrichRssItems).mockResolvedValue([
-      enriched('rk-1', PRIMARY_USER.id),
-    ])
+    vi.mocked(enrichRssItems).mockResolvedValue({
+      enriched: [
+        { item: enriched('rk-1', PRIMARY_USER.id), source: rssItem('a') },
+      ],
+      failed: [],
+    })
     vi.mocked(processItemsForUser).mockImplementation(async () => {
       deps.state.endRun()
       deps.state.beginRun()
@@ -227,9 +248,12 @@ describe('processRssSelfItems', () => {
   })
 
   it('skips post-routing tasks when the run ends during routing', async () => {
-    vi.mocked(enrichRssItems).mockResolvedValue([
-      enriched('rk-1', PRIMARY_USER.id),
-    ])
+    vi.mocked(enrichRssItems).mockResolvedValue({
+      enriched: [
+        { item: enriched('rk-1', PRIMARY_USER.id), source: rssItem('a') },
+      ],
+      failed: [],
+    })
     vi.mocked(processItemsForUser).mockResolvedValue(
       processedResult([enriched('processed', PRIMARY_USER.id)], []),
     )
@@ -244,13 +268,92 @@ describe('processRssSelfItems', () => {
   })
 
   it('neither routes nor queues when processing yields nothing', async () => {
-    vi.mocked(enrichRssItems).mockResolvedValue([
-      enriched('rk-1', PRIMARY_USER.id),
-    ])
+    vi.mocked(enrichRssItems).mockResolvedValue({
+      enriched: [
+        { item: enriched('rk-1', PRIMARY_USER.id), source: rssItem('a') },
+      ],
+      failed: [],
+    })
 
     await processRssSelfItems([rssItem('a')], deps)
 
     expect(routeEnrichedItemsForUser).not.toHaveBeenCalled()
     expect(queueForDeferredRouting).not.toHaveBeenCalled()
+  })
+
+  describe('items to retry', () => {
+    const [good, unlinked, failing] = ['good', 'unlinked', 'failing'].map(
+      rssItem,
+    )
+
+    beforeEach(() => {
+      vi.mocked(enrichRssItems).mockResolvedValue({
+        enriched: [good, unlinked].map((source) => ({
+          source,
+          item: enriched(`rk-${source.stableKey}`, PRIMARY_USER.id),
+        })),
+        failed: [failing],
+      })
+      vi.mocked(processItemsForUser).mockResolvedValue(
+        processedResult(
+          [enriched('rk-good', PRIMARY_USER.id)],
+          [],
+          ['rk-unlinked'],
+        ),
+      )
+    })
+
+    it('returns failed items and still routes the good one', async () => {
+      const retries = await processRssSelfItems([good, unlinked, failing], deps)
+
+      expect(retries).toEqual([failing, unlinked])
+      expect(routeEnrichedItemsForUser).toHaveBeenCalledWith(
+        PRIMARY_USER.id,
+        [expect.objectContaining({ key: 'rk-good' })],
+        deps,
+      )
+    })
+
+    it('returns failed items and still queues the good one', async () => {
+      vi.mocked(checkInstanceHealth).mockResolvedValue({
+        available: false,
+        sonarrUnavailable: [1],
+        radarrUnavailable: [],
+        plexServerUnreachable: false,
+      })
+
+      const retries = await processRssSelfItems([good, unlinked, failing], deps)
+
+      expect(retries).toEqual([failing, unlinked])
+      expect(queueForDeferredRouting).toHaveBeenCalledTimes(1)
+    })
+
+    it('returns failed lookups when nothing else enriched', async () => {
+      vi.mocked(enrichRssItems).mockResolvedValue({
+        enriched: [],
+        failed: [failing],
+      })
+
+      expect(await processRssSelfItems([failing], deps)).toEqual([failing])
+    })
+
+    it('returns failed items when processing yields nothing', async () => {
+      vi.mocked(processItemsForUser).mockResolvedValue(
+        processedResult([], [], ['rk-good', 'rk-unlinked']),
+      )
+
+      const retries = await processRssSelfItems([good, unlinked, failing], deps)
+
+      expect(retries).toEqual([failing, good, unlinked])
+    })
+
+    it('returns nothing when the run ends during processing', async () => {
+      vi.mocked(processItemsForUser).mockImplementation(async () => {
+        deps.state.endRun()
+        return processedResult([], [], ['rk-good'])
+      })
+
+      expect(await processRssSelfItems([good, failing], deps)).toEqual([])
+    })
   })
 })

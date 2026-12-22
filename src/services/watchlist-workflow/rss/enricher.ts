@@ -11,19 +11,40 @@ export interface RssEnricherDeps {
   config: Config
 }
 
-/** Items with no usable guid or a failed lookup are dropped, so the result can be shorter than the input. */
+export interface RssEnrichment {
+  enriched: Array<{ item: Item; source: CachedRssItem }>
+  /** Lookups worth retrying, never items Plex does not know */
+  failed: CachedRssItem[]
+}
+
+/** The feed items to retry, given the keys of enriched items that failed later on. */
+export function rssItemsToRetry(
+  { enriched, failed }: RssEnrichment,
+  failedKeys: string[],
+): CachedRssItem[] {
+  const keys = new Set(failedKeys)
+  return [
+    ...failed,
+    ...enriched
+      .filter(({ item }) => keys.has(item.key))
+      .map(({ source }) => source),
+  ]
+}
+
+/** Items with no usable guid or no Plex match are in neither list. */
 export async function enrichRssItems(
   items: CachedRssItem[],
   userId: number,
   deps: RssEnricherDeps,
-): Promise<Item[]> {
+): Promise<RssEnrichment> {
   const token = deps.config.plexTokens?.[0]
   if (!token) {
     deps.logger.warn('No Plex token for RSS item enrichment')
-    return []
+    return { enriched: [], failed: items }
   }
 
-  const enrichedItems: Item[] = []
+  const enriched: RssEnrichment['enriched'] = []
+  const failed: CachedRssItem[] = []
 
   for (const item of items) {
     try {
@@ -39,14 +60,19 @@ export async function enrichRssItems(
       // The Plex API wants tmdb://123, not the normalized tmdb:123
       const plexGuid = primaryGuid.replace(/^(tmdb|imdb|tvdb):/, '$1://')
 
-      const metadata = await lookupByGuid(
+      const lookup = await lookupByGuid(
         { token },
         deps.logger,
         plexGuid,
         item.type,
       )
 
-      if (!metadata) {
+      if (lookup.status === 'failed') {
+        failed.push(item)
+        continue
+      }
+
+      if (lookup.status === 'none') {
         deps.logger.debug(
           { title: item.title, guid: primaryGuid },
           'Could not enrich RSS item via GUID lookup',
@@ -54,28 +80,37 @@ export async function enrichRssItems(
         continue
       }
 
-      enrichedItems.push({
-        title: metadata.title || item.title,
-        key: metadata.ratingKey,
-        type: item.type.toUpperCase(),
-        thumb: metadata.thumb || item.thumb || '',
-        guids: metadata.guids.length > 0 ? metadata.guids : item.guids,
-        genres: metadata.genres.length > 0 ? metadata.genres : item.genres,
-        ratings: metadata.ratings,
-        user_id: userId,
-        status: 'pending',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+      const { metadata } = lookup
+      enriched.push({
+        source: item,
+        item: {
+          title: metadata.title || item.title,
+          key: metadata.ratingKey,
+          type: item.type.toUpperCase(),
+          thumb: metadata.thumb || item.thumb || '',
+          guids: metadata.guids.length > 0 ? metadata.guids : item.guids,
+          genres: metadata.genres.length > 0 ? metadata.genres : item.genres,
+          ratings: metadata.ratings,
+          user_id: userId,
+          status: 'pending',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
       })
     } catch (error) {
       deps.logger.warn({ error, title: item.title }, 'Error enriching RSS item')
+      failed.push(item)
     }
   }
 
   deps.logger.debug(
-    { enriched: enrichedItems.length, total: items.length },
+    {
+      enriched: enriched.length,
+      failed: failed.length,
+      total: items.length,
+    },
     'RSS items enriched',
   )
 
-  return enrichedItems
+  return { enriched, failed }
 }

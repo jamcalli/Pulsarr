@@ -444,5 +444,58 @@ describe('plex/processors/batch-processor', () => {
 
       expect(result.size).toBe(3)
     })
+
+    it('should collect only the ids of failed lookups', async () => {
+      server.use(
+        http.get(
+          'https://discover.provider.plex.tv/library/metadata/:id',
+          ({ params }) => {
+            if (params.id === 'failing') return HttpResponse.error()
+            if (params.id === 'gone') {
+              return new HttpResponse(null, { status: 404 })
+            }
+            return HttpResponse.json({
+              MediaContainer: { Metadata: [{ Guid: [{ id: 'tmdb://1' }] }] },
+            })
+          },
+        ),
+      )
+      const failedIds: string[] = []
+
+      await toItemsBatch(
+        config,
+        mockLogger,
+        ['good', 'gone', 'failing'].map((id) => createMockItem(id, id)),
+        undefined,
+        3,
+        failedIds,
+      )
+
+      expect(failedIds).toEqual(['failing'])
+    })
+
+    it('should collect an item whose processing throws', async () => {
+      server.use(
+        http.get('https://discover.provider.plex.tv/library/metadata/:id', () =>
+          HttpResponse.error(),
+        ),
+      )
+      const throwingLogger = createMockLogger()
+      vi.mocked(throwingLogger.warn).mockImplementation(() => {
+        throw new Error('unexpected')
+      })
+      const failedIds: string[] = []
+
+      await toItemsBatch(
+        config,
+        throwingLogger,
+        [createMockItem('1', 'Movie 1')],
+        undefined,
+        1,
+        failedIds,
+      )
+
+      expect(failedIds).toEqual(['1'])
+    })
   })
 })

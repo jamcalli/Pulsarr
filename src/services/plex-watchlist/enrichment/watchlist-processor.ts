@@ -8,11 +8,13 @@ import type { FastifyBaseLogger } from 'fastify'
 import type { WatchlistSyncProgress } from '../progress/sync-progress.js'
 import { toItemsBatch } from './batch-processor.js'
 
+/** Adds the ids of items whose lookup failed to failedIds. */
 export const processWatchlistItems = async (
   config: Config,
   log: FastifyBaseLogger,
   userWatchlistMap: Map<Friend, Set<TokenWatchlistItem>>,
   progress?: WatchlistSyncProgress,
+  failedIds?: string[],
 ): Promise<Map<Friend, Set<Item>>> => {
   const results = new Map<Friend, Set<Item>>()
 
@@ -36,6 +38,7 @@ export const processWatchlistItems = async (
       itemsArray,
       progress ? { reporter: progress, completedItems, totalItems } : undefined,
       2,
+      failedIds,
     )
 
     const userItems = new Set<Item>()

@@ -63,7 +63,12 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
     )
     const checkFriendChanges = vi
       .spyOn(app.plexWatchlist, 'checkFriendChanges')
-      .mockResolvedValue({ added: [], removed: [], userMap: new Map() })
+      .mockResolvedValue({
+        added: [],
+        removed: [],
+        userMap: new Map(),
+        complete: true,
+      })
     const routeContent = vi
       .spyOn(app.contentRouter, 'routeContent')
       .mockResolvedValue({ routedInstances: [], routingDetails: [] })
@@ -124,6 +129,7 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
 
     await expect(service.startWorkflow()).resolves.toBe(true)
@@ -169,6 +175,7 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     const routeContent = vi
       .spyOn(app.contentRouter, 'routeContent')
@@ -243,6 +250,7 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     const routeContent = vi
       .spyOn(app.contentRouter, 'routeContent')

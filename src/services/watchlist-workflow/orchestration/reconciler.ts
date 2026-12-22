@@ -132,7 +132,7 @@ export async function reconcile(
     const friendChanges = await deps.plexService.checkFriendChanges()
     if (signal.aborted) return
 
-    deps.state.updatePlexUuidCache(friendChanges.userMap, deps.logger)
+    deps.state.updatePlexUuidCache(friendChanges, deps.logger)
 
     for (const newFriend of friendChanges.added) {
       if (signal.aborted) return
@@ -149,19 +149,20 @@ export async function reconcile(
     }
 
     const friends: EtagUserInfo[] = buildEtagUserInfoFromMap(
-      friendChanges.userMap,
+      deps.state.plexUuidCache,
     )
 
     if (options.mode === 'full') {
       deps.logger.info('Starting full reconciliation')
+      if (!deps.state.rssMode) {
+        await etagPoller.establishAllBaselines(primaryUser.id, friends)
+        if (signal.aborted) return
+      }
+
       await fetchWatchlists(deps)
       if (signal.aborted) return
       await syncWatchlistItems(deps)
       if (signal.aborted) return
-
-      if (!deps.state.rssMode) {
-        await etagPoller.establishAllBaselines(primaryUser.id, friends)
-      }
 
       deps.state.lastSuccessfulSyncTime = Date.now()
       deps.logger.info('Full reconciliation completed')

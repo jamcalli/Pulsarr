@@ -17,7 +17,10 @@ import type {
   PlexShowMetadata,
   PlexShowMetadataResponse,
 } from '@root/types/plex-session.types.js'
-import { toItemsSingle } from '@services/plex-watchlist/enrichment/single-item.js'
+import {
+  type EnrichmentMisses,
+  toItemsSingle,
+} from '@services/plex-watchlist/enrichment/single-item.js'
 import { buildPlexGuid, parseGuids } from '@utils/guid-handler.js'
 import { createServiceLogger } from '@utils/logger.js'
 import { extractUuidFromThumb } from '@utils/plex-avatar.js'
@@ -1192,7 +1195,7 @@ export class PlexServerService {
       genres: [],
     }
 
-    const notFound: string[] = []
+    const misses: EnrichmentMisses = { notFoundTitles: [], failedIds: [] }
     const itemSet = await toItemsSingle(
       this.config,
       this.log,
@@ -1200,12 +1203,12 @@ export class PlexServerService {
       0,
       3,
       undefined,
-      notFound,
+      misses,
     )
 
     const items = Array.from(itemSet)
     if (items.length === 0) {
-      if (notFound.length > 0) {
+      if (misses.notFoundTitles.length > 0) {
         return null
       }
       throw new Error(`Failed to fetch Plex metadata for "${plexGuid}"`)

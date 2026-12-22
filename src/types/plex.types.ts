@@ -382,4 +382,6 @@ export interface FriendChangesResult {
   removed: EtagUserInfo[]
   /** Map of watchlistId to user info for all current friends */
   userMap: Map<string, UserMapEntry>
+  /** False when Plex failed for any token, so a friend missing from userMap may still be one */
+  complete: boolean
 }

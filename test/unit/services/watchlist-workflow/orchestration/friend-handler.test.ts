@@ -30,7 +30,10 @@ vi.mock('@services/plex-watchlist/sync/item-categorizer.js', () => ({
 
 vi.mock('@services/plex-watchlist/orchestration/item-processor.js', () => ({
   processAndSaveNewItems: vi.fn(async () => new Map()),
-  linkExistingItems: vi.fn(async () => {}),
+  linkExistingItemsOrCollect: vi.fn(async (toLink: Map<Friend, Set<Item>>) => ({
+    linkedItems: [...toLink.values()].flatMap((items) => [...items]),
+    failedKeys: [],
+  })),
 }))
 
 vi.mock('@services/plex-watchlist/orchestration/removal-handler.js', () => ({
@@ -61,7 +64,10 @@ vi.mock(
 )
 
 import { getOthersWatchlist } from '@services/plex-watchlist/fetching/watchlist-fetcher.js'
-import { processAndSaveNewItems } from '@services/plex-watchlist/orchestration/item-processor.js'
+import {
+  linkExistingItemsOrCollect,
+  processAndSaveNewItems,
+} from '@services/plex-watchlist/orchestration/item-processor.js'
 import { categorizeItems } from '@services/plex-watchlist/sync/item-categorizer.js'
 import { updateAutoApprovalUserAttribution } from '@services/watchlist-workflow/attribution/approval-attributor.js'
 import {
@@ -69,6 +75,7 @@ import {
   handleNewFriendFullMode,
   handleRemovedFriend,
   processFriendChanges,
+  syncSingleFriend,
 } from '@services/watchlist-workflow/orchestration/friend-handler.js'
 import { checkHealthAndQueueIfUnavailable } from '@services/watchlist-workflow/routing/health-checker.js'
 import { routeEnrichedItemsForUser } from '@services/watchlist-workflow/routing/item-router.js'
@@ -136,7 +143,6 @@ function createDeps() {
     scheduleDebouncedStatusSync: vi
       .spyOn(state, 'scheduleDebouncedStatusSync')
       .mockImplementation(() => {}),
-    updatePlexUuidCache: vi.spyOn(state, 'updatePlexUuidCache'),
   }
 
   return { deps, parts, state }
@@ -198,7 +204,9 @@ describe('handleNewFriendEtagMode', () => {
   })
 
   it('does not check health when the friend watchlist is empty', async () => {
-    vi.mocked(getOthersWatchlist).mockResolvedValue(new Map())
+    vi.mocked(getOthersWatchlist).mockResolvedValue(
+      new Map([[FRIEND_KEY, new Set<TokenWatchlistItem>()]]),
+    )
 
     const result = await handleNewFriendEtagMode(NEW_FRIEND, deps)
 
@@ -279,6 +287,69 @@ describe('handleNewFriendEtagMode', () => {
   })
 })
 
+describe('syncSingleFriend', () => {
+  it('returns failed lookups and failed links beside the saved items', async () => {
+    const { deps } = createDeps()
+    stubFriendWatchlist()
+    vi.mocked(processAndSaveNewItems).mockImplementationOnce(
+      async (_items, _refresh, _deps, _progress, failedKeys) => {
+        failedKeys?.push('lookup-failed')
+        return new Map([[FRIEND_KEY, new Set([friendItem('brand-new')])]])
+      },
+    )
+    vi.mocked(linkExistingItemsOrCollect).mockResolvedValueOnce({
+      linkedItems: [],
+      failedKeys: ['linked'],
+    })
+
+    expect(await syncSingleFriend(NEW_FRIEND, deps)).toEqual({
+      brandNewItems: [friendItem('brand-new')],
+      linkedItems: [],
+      failedKeys: ['lookup-failed', 'linked'],
+    })
+  })
+})
+
+describe('syncSingleFriend watchlist fetch', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stubFriendWatchlist()
+  })
+
+  it('throws when the fetch falls back to database rows', async () => {
+    const { deps } = createDeps()
+    vi.mocked(getOthersWatchlist).mockImplementationOnce(
+      async (_log, _friends, _getItems, _progress, onFallback) => {
+        onFallback?.(NEW_FRIEND.userId)
+        return new Map([[FRIEND_KEY, new Set([tokenItem('stored')])]])
+      },
+    )
+
+    await expect(syncSingleFriend(NEW_FRIEND, deps)).rejects.toThrow('friend')
+    expect(processAndSaveNewItems).not.toHaveBeenCalled()
+  })
+
+  it('throws when neither Plex nor the database returned a watchlist', async () => {
+    const { deps } = createDeps()
+    vi.mocked(getOthersWatchlist).mockResolvedValueOnce(new Map())
+
+    await expect(syncSingleFriend(NEW_FRIEND, deps)).rejects.toThrow('friend')
+  })
+
+  it('accepts an empty watchlist', async () => {
+    const { deps } = createDeps()
+    vi.mocked(getOthersWatchlist).mockResolvedValueOnce(
+      new Map([[FRIEND_KEY, new Set<TokenWatchlistItem>()]]),
+    )
+
+    expect(await syncSingleFriend(NEW_FRIEND, deps)).toEqual({
+      brandNewItems: [],
+      linkedItems: [],
+      failedKeys: [],
+    })
+  })
+})
+
 describe('handleNewFriendFullMode', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -352,11 +423,17 @@ describe('processFriendChanges', () => {
     ])
 
     await processFriendChanges(
-      { added: [NEW_FRIEND], removed: [], userMap, mode: 'etag' },
+      {
+        added: [NEW_FRIEND],
+        removed: [],
+        userMap,
+        complete: true,
+        mode: 'etag',
+      },
       deps,
     )
 
-    expect(parts.updatePlexUuidCache).toHaveBeenCalledWith(userMap, deps.logger)
+    expect(deps.state.plexUuidCache).toEqual(userMap)
     expect(getOthersWatchlist).toHaveBeenCalledTimes(1)
     expect(routeEnrichedItemsForUser).toHaveBeenCalledTimes(1)
     expect(vi.mocked(routeEnrichedItemsForUser).mock.calls[0][0]).toBe(
@@ -370,6 +447,7 @@ describe('processFriendChanges', () => {
         added: [NEW_FRIEND],
         removed: [],
         userMap: new Map<string, UserMapEntry>(),
+        complete: true,
         mode: 'full',
       },
       deps,
@@ -385,6 +463,7 @@ describe('processFriendChanges', () => {
         added: [],
         removed: [NEW_FRIEND],
         userMap: new Map<string, UserMapEntry>(),
+        complete: true,
         mode: 'etag',
       },
       deps,

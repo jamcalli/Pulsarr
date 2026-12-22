@@ -93,6 +93,7 @@ function friendChanges(
     added: [],
     removed: [],
     userMap: new Map<string, UserMapEntry>(),
+    complete: true,
     ...overrides,
   }
 }
@@ -137,7 +138,6 @@ function createDeps(stateOverrides: WorkflowDepsOverrides['state'] = {}) {
     scheduleDebouncedStatusSync: vi
       .spyOn(state, 'scheduleDebouncedStatusSync')
       .mockImplementation(() => {}),
-    updatePlexUuidCache: vi.spyOn(state, 'updatePlexUuidCache'),
   }
 
   return { deps, parts, state }
@@ -174,7 +174,7 @@ describe('reconcile', () => {
     expect(parts.plexService.checkFriendChanges).not.toHaveBeenCalled()
   })
 
-  it('fetches then syncs and establishes baselines in full mode', async () => {
+  it('establishes baselines, then fetches, then syncs in full mode', async () => {
     parts.plexService.checkFriendChanges.mockResolvedValue(
       friendChanges({
         userMap: new Map([['wl-2', { userId: 2, username: 'friend' }]]),
@@ -183,6 +183,9 @@ describe('reconcile', () => {
 
     await reconcile({ mode: 'full' }, deps)
 
+    expect(
+      etagPollerMock.methods.establishAllBaselines.mock.invocationCallOrder[0],
+    ).toBeLessThan(vi.mocked(fetchWatchlists).mock.invocationCallOrder[0])
     expect(vi.mocked(fetchWatchlists).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(syncWatchlistItems).mock.invocationCallOrder[0],
     )
@@ -199,6 +202,42 @@ describe('reconcile', () => {
     )
     expect(state.lastSuccessfulSyncTime).toBeGreaterThan(0)
     expect(state.isReconciling).toBe(false)
+  })
+
+  it.each([
+    ['full', etagPollerMock.methods.establishAllBaselines],
+    ['etag', etagPollerMock.methods.checkAllEtags],
+  ] as const)(
+    'keeps known friends after an incomplete check in %s mode',
+    async (mode, pollerMethod) => {
+      state.plexUuidCache = new Map([
+        ['wl-2', { userId: 2, username: 'known' }],
+      ])
+      parts.plexService.checkFriendChanges.mockResolvedValue(
+        friendChanges({
+          userMap: new Map([['wl-3', { userId: 3, username: 'returned' }]]),
+          complete: false,
+        }),
+      )
+
+      await reconcile({ mode }, deps)
+
+      expect(pollerMethod).toHaveBeenCalledWith(PRIMARY_USER.id, [
+        expect.objectContaining({ watchlistId: 'wl-2' }),
+        expect.objectContaining({ watchlistId: 'wl-3' }),
+      ])
+    },
+  )
+
+  it('drops a former friend after a complete check', async () => {
+    state.plexUuidCache = new Map([['wl-2', { userId: 2, username: 'gone' }]])
+
+    await reconcile({ mode: 'full' }, deps)
+
+    expect(etagPollerMock.methods.establishAllBaselines).toHaveBeenCalledWith(
+      PRIMARY_USER.id,
+      [],
+    )
   })
 
   it('skips the baselines in RSS mode, where nothing polls against them', async () => {
@@ -218,8 +257,26 @@ describe('reconcile', () => {
 
     await reconcile({ mode: 'full' }, deps)
 
+    expect(etagPollerMock.methods.establishAllBaselines).toHaveBeenCalledTimes(
+      1,
+    )
     expect(syncWatchlistItems).not.toHaveBeenCalled()
-    expect(etagPollerMock.methods.establishAllBaselines).not.toHaveBeenCalled()
+    expect(state.lastSuccessfulSyncTime).toBe(0)
+    expect(state.isReconciling).toBe(false)
+  })
+
+  it('does not fetch watchlists when the run ends while baselines are established', async () => {
+    etagPollerMock.methods.establishAllBaselines.mockImplementationOnce(
+      async () => {
+        state.endRun()
+        state.beginRun()
+      },
+    )
+
+    await reconcile({ mode: 'full' }, deps)
+
+    expect(fetchWatchlists).not.toHaveBeenCalled()
+    expect(syncWatchlistItems).not.toHaveBeenCalled()
     expect(state.lastSuccessfulSyncTime).toBe(0)
     expect(state.isReconciling).toBe(false)
   })
@@ -302,7 +359,7 @@ describe('reconcile', () => {
 
     await reconcile({ mode: 'etag' }, deps)
 
-    expect(parts.updatePlexUuidCache).toHaveBeenCalledWith(userMap, deps.logger)
+    expect(state.plexUuidCache).toEqual(userMap)
     expect(handleNewFriendEtagMode).toHaveBeenCalledTimes(1)
     expect(vi.mocked(handleNewFriendEtagMode).mock.calls[0][0]).toEqual(
       newFriend,

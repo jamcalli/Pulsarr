@@ -102,12 +102,25 @@ export async function prepareItemsForInsertion(
   })
 }
 
-/** Also inserts the items and triggers Plex label sync, and the return includes rows the insert ignored. */
+/** Never throws, since the rows are already saved and a throw would keep them from being routed. */
+async function syncGenres(
+  items: Parameters<DatabaseService['syncGenresFromItems']>[0],
+  { db, logger }: Pick<ItemProcessorDeps, 'db' | 'logger'>,
+): Promise<void> {
+  try {
+    await db.syncGenresFromItems(items)
+  } catch (error) {
+    logger.warn({ error }, 'Failed to sync genres for saved watchlist items')
+  }
+}
+
+/** Also inserts the items and triggers Plex label sync. Returns rows the insert ignored too, and adds failed lookups to failedKeys. */
 export async function processAndSaveNewItems(
   brandNewItems: Map<Friend, Set<TokenWatchlistItem>>,
   isMetadataRefresh: boolean,
   deps: ItemProcessorDeps,
   progress?: WatchlistSyncProgress,
+  failedKeys?: string[],
 ): Promise<Map<Friend, Set<WatchlistItem>>> {
   const { db, logger, config, fastify, plexLabelSyncService } = deps
 
@@ -122,6 +135,7 @@ export async function processAndSaveNewItems(
     logger,
     brandNewItems,
     progress,
+    failedKeys,
   )
 
   if (processedItems instanceof Map) {
@@ -139,7 +153,7 @@ export async function processAndSaveNewItems(
         itemsToInsert,
         isMetadataRefresh ? { onConflict: 'merge' } : { onConflict: 'ignore' },
       )
-      await db.syncGenresFromItems(itemsToInsert)
+      await syncGenres(itemsToInsert, deps)
 
       emitWatchlistChange(
         fastify.progress,
@@ -259,17 +273,41 @@ export async function linkExistingItems(
     await db.createWatchlistItems(linkItems, {
       onConflict: 'merge',
     })
-
-    await db.syncGenresFromItems(linkItems)
-
-    logger.debug(
-      `Successfully linked ${linkItems.length} existing items to new users`,
-    )
-
-    await handleLinkedItemsForLabelSync(linkItems)
   } catch (error) {
     const err = toError(error)
     logger.error({ error: err }, 'Error linking existing items')
     throw error
+  }
+
+  await syncGenres(linkItems, deps)
+
+  logger.debug(
+    `Successfully linked ${linkItems.length} existing items to new users`,
+  )
+
+  try {
+    await handleLinkedItemsForLabelSync(linkItems)
+  } catch (error) {
+    logger.warn({ error }, 'Failed to sync Plex labels for linked items')
+  }
+}
+
+/** Never throws. When linking fails, every item comes back as a failed key and none as linked. */
+export async function linkExistingItemsOrCollect(
+  existingItemsToLink: Map<Friend, Set<WatchlistItem>>,
+  deps: Parameters<typeof linkExistingItems>[1],
+): Promise<{ linkedItems: WatchlistItem[]; failedKeys: string[] }> {
+  const items = Array.from(existingItemsToLink.values()).flatMap((set) => [
+    ...set,
+  ])
+  try {
+    await linkExistingItems(existingItemsToLink, deps)
+    return { linkedItems: items, failedKeys: [] }
+  } catch (error) {
+    deps.logger.warn(
+      { error, itemCount: items.length },
+      'Linking failed, reporting the items for retry',
+    )
+    return { linkedItems: [], failedKeys: items.map((item) => item.key) }
   }
 }

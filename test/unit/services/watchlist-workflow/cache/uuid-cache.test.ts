@@ -8,9 +8,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '../../../../mocks/logger.js'
 import { createWorkflowDeps } from '../../../../mocks/watchlist-workflow-deps.js'
 
-function friendChanges(userMap: Map<string, UserMapEntry>) {
-  return { added: [], removed: [], userMap }
+function friendChanges(userMap: Map<string, UserMapEntry>, complete = true) {
+  return { added: [], removed: [], userMap, complete }
 }
+
+const KNOWN_FRIENDS = new Map<string, UserMapEntry>([
+  ['uuid-a', { userId: 7, username: 'friend-a' }],
+])
 
 describe('lookupUserByUuid', () => {
   it('returns the cached user id without reaching Plex', async () => {
@@ -69,19 +73,41 @@ describe('lookupUserByUuid', () => {
     expect(result.cache.has('uuid-missing')).toBe(false)
   })
 
-  it('keeps the original cache when the refresh throws', async () => {
+  it('throws for a missing author when the refresh fails', async () => {
     const checkFriendChanges = vi
       .fn()
       .mockRejectedValue(new Error('plex unreachable'))
     const deps = createWorkflowDeps({ plexService: { checkFriendChanges } })
-    const cache = new Map<string, UserMapEntry>([
-      ['uuid-a', { userId: 7, username: 'friend-a' }],
-    ])
 
-    const result = await lookupUserByUuid('uuid-missing', cache, deps)
+    await expect(
+      lookupUserByUuid('uuid-missing', KNOWN_FRIENDS, deps),
+    ).rejects.toThrow('uuid-missing')
+  })
 
-    expect(result.userId).toBeNull()
-    expect(result.cache).toBe(cache)
+  it('throws for a missing author when the refresh is incomplete', async () => {
+    const checkFriendChanges = vi.fn(async () =>
+      friendChanges(new Map(), false),
+    )
+    const deps = createWorkflowDeps({ plexService: { checkFriendChanges } })
+
+    await expect(
+      lookupUserByUuid('uuid-missing', KNOWN_FRIENDS, deps),
+    ).rejects.toThrow('uuid-missing')
+  })
+
+  it('returns an author that an incomplete refresh did find', async () => {
+    const checkFriendChanges = vi.fn(async () =>
+      friendChanges(
+        new Map([['uuid-b', { userId: 9, username: 'friend-b' }]]),
+        false,
+      ),
+    )
+    const deps = createWorkflowDeps({ plexService: { checkFriendChanges } })
+
+    const result = await lookupUserByUuid('uuid-b', KNOWN_FRIENDS, deps)
+
+    expect(result.userId).toBe(9)
+    expect([...result.cache.keys()]).toEqual(['uuid-a', 'uuid-b'])
   })
 })
 
@@ -102,7 +128,19 @@ describe('refreshPlexUuidCache', () => {
 
     const refreshed = await refreshPlexUuidCache(cache, deps)
 
-    expect([...refreshed.keys()]).toEqual(['uuid-b', 'uuid-c'])
+    expect(refreshed.complete).toBe(true)
+    expect([...refreshed.cache.keys()]).toEqual(['uuid-b', 'uuid-c'])
+  })
+
+  it('returns the current cache as incomplete when the check throws', async () => {
+    const checkFriendChanges = vi
+      .fn()
+      .mockRejectedValue(new Error('plex unreachable'))
+    const deps = createWorkflowDeps({ plexService: { checkFriendChanges } })
+
+    const refreshed = await refreshPlexUuidCache(KNOWN_FRIENDS, deps)
+
+    expect(refreshed).toEqual({ cache: KNOWN_FRIENDS, complete: false })
   })
 })
 
@@ -112,10 +150,37 @@ describe('updatePlexUuidCache', () => {
       ['uuid-c', { userId: 3, username: 'friend-c' }],
     ])
 
-    const copy = updatePlexUuidCache(source, createMockLogger())
+    const copy = updatePlexUuidCache(
+      new Map(),
+      friendChanges(source),
+      createMockLogger(),
+    )
 
     expect(copy).not.toBe(source)
     source.delete('uuid-c')
     expect(copy.get('uuid-c')).toEqual({ userId: 3, username: 'friend-c' })
+  })
+
+  it('keeps known friends and merges the returned ones when incomplete', () => {
+    const merged = updatePlexUuidCache(
+      new Map([
+        ['uuid-a', { userId: 7, username: 'friend-a' }],
+        ['uuid-b', { userId: 9, username: 'old-name' }],
+      ]),
+      friendChanges(
+        new Map([
+          ['uuid-b', { userId: 9, username: 'new-name' }],
+          ['uuid-c', { userId: 3, username: 'friend-c' }],
+        ]),
+        false,
+      ),
+      createMockLogger(),
+    )
+
+    expect([...merged.values()].map(({ username }) => username)).toEqual([
+      'friend-a',
+      'new-name',
+      'friend-c',
+    ])
   })
 })

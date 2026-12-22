@@ -19,6 +19,12 @@ import { PlexRateLimiter } from '../api/rate-limiter.js'
 import type { WatchlistSyncProgress } from '../progress/sync-progress.js'
 import { imdbRatingCount, parseRatings } from './rating-parser.js'
 
+/** Tells an item Plex does not know from one whose lookup failed, since both come back as an empty set. */
+export interface EnrichmentMisses {
+  notFoundTitles: string[]
+  failedIds: string[]
+}
+
 async function handleRateLimitAndRetry(
   config: Config,
   log: FastifyBaseLogger,
@@ -28,7 +34,7 @@ async function handleRateLimitAndRetry(
   progress?: WatchlistSyncProgress,
   retryAfterSec?: number,
   fromHttp429?: boolean,
-  notFoundCollector?: string[],
+  misses?: EnrichmentMisses,
 ): Promise<Set<Item>> {
   const rateLimiter = PlexRateLimiter.getInstance()
   rateLimiter.setRateLimited(retryAfterSec, log)
@@ -43,7 +49,7 @@ async function handleRateLimitAndRetry(
       retryCount + 1,
       maxRetries,
       progress,
-      notFoundCollector,
+      misses,
     )
   }
 
@@ -59,6 +65,7 @@ async function handleRateLimitAndRetry(
   log.warn(
     `Maximum retries (${maxRetries}) reached for ${item.title} due to rate limiting. Skipping item.`,
   )
+  misses?.failedIds.push(item.id)
   return new Set()
 }
 
@@ -70,7 +77,7 @@ export const toItemsSingle = async (
   retryCount = 0,
   maxRetries = 3,
   progress?: WatchlistSyncProgress,
-  notFoundCollector?: string[],
+  misses?: EnrichmentMisses,
 ): Promise<Set<Item>> => {
   const rateLimiter = PlexRateLimiter.getInstance()
 
@@ -78,6 +85,7 @@ export const toItemsSingle = async (
 
   if (!hasValidPlexTokens(config)) {
     log.error('No valid Plex token configured; cannot fetch metadata')
+    misses?.failedIds.push(item.id)
     return new Set()
   }
 
@@ -103,14 +111,14 @@ export const toItemsSingle = async (
         progress,
         retryAfterSec,
         true,
-        notFoundCollector,
+        misses,
       )
     }
 
     if (!response.ok) {
       if (response.status === 404) {
-        if (notFoundCollector) {
-          notFoundCollector.push(item.title)
+        if (misses) {
+          misses.notFoundTitles.push(item.title)
         } else {
           log.warn(
             `Item "${item.title}" not found in Plex database (HTTP 404) - skipping retries`,
@@ -171,7 +179,7 @@ export const toItemsSingle = async (
         retryCount + 1,
         maxRetries,
         progress,
-        notFoundCollector,
+        misses,
       )
     }
 
@@ -203,14 +211,14 @@ export const toItemsSingle = async (
         progress,
         undefined,
         false,
-        notFoundCollector,
+        misses,
       )
     }
 
     if (error.message.includes('Plex API error')) {
       if (error.message.includes('HTTP 404')) {
-        if (notFoundCollector) {
-          notFoundCollector.push(item.title)
+        if (misses) {
+          misses.notFoundTitles.push(item.title)
         } else {
           log.warn(
             `Item "${item.title}" not found in Plex's database (404) - skipping retries`,
@@ -232,7 +240,7 @@ export const toItemsSingle = async (
           retryCount + 1,
           maxRetries,
           progress,
-          notFoundCollector,
+          misses,
         )
       }
     }
@@ -240,6 +248,7 @@ export const toItemsSingle = async (
     log.warn(
       `Found item ${item.title} on the watchlist, but we cannot find this in Plex's database after ${maxRetries + 1} attempts. Last error: ${error.message}`,
     )
+    misses?.failedIds.push(item.id)
     return new Set()
   }
 }

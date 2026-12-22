@@ -1,3 +1,4 @@
+import type { User } from '@root/types/config.types.js'
 import type {
   EtagPollResult,
   Item,
@@ -139,6 +140,41 @@ export async function routeSingleItem(
   return { routed: false }
 }
 
+interface RoutingContext {
+  user: User
+  primaryUser: User | undefined
+  exclusionMap: Map<string, Set<number>>
+}
+
+/** Null means there is nothing to route, because the run ended or the user is missing or has sync disabled. */
+async function loadRoutingContext(
+  userId: number,
+  itemCount: number,
+  signal: AbortSignal,
+  deps: ContentRoutingDeps,
+): Promise<RoutingContext | null> {
+  const user = await deps.db.getUser(userId)
+  if (signal.aborted) return null
+  if (!user) {
+    deps.logger.warn({ userId }, 'User not found for routing enriched items')
+    return null
+  }
+
+  if (!user.can_sync) {
+    deps.logger.debug(
+      { userId, username: user.name, itemCount },
+      'Skipping enriched items for user with sync disabled',
+    )
+    return null
+  }
+
+  const primaryUser = await deps.db.getPrimaryUser()
+  const exclusionMap = await deps.db.getExclusionMap()
+  if (signal.aborted) return null
+
+  return { user, primaryUser, exclusionMap }
+}
+
 export async function routeEnrichedItemsForUser(
   userId: number,
   items: Item[],
@@ -148,26 +184,28 @@ export async function routeEnrichedItemsForUser(
   if (signal.aborted) return
   if (items.length === 0) return
 
-  const user = await deps.db.getUser(userId)
-  if (signal.aborted) return
-  if (!user) {
-    deps.logger.warn({ userId }, 'User not found for routing enriched items')
-    return
-  }
-
-  if (!user.can_sync) {
-    deps.logger.debug(
-      { userId, username: user.name, itemCount: items.length },
-      'Skipping enriched items for user with sync disabled',
+  let context: RoutingContext | null
+  try {
+    context = await loadRoutingContext(userId, items.length, signal, deps)
+  } catch (error) {
+    if (signal.aborted) return
+    deps.logger.error(
+      { error, userId, itemCount: items.length },
+      'Error loading routing context, deferring items',
     )
+    const queued = queueForDeferredRouting(
+      {
+        deferredRoutingQueue: deps.state.deferredRoutingQueue,
+        logger: deps.logger,
+      },
+      { type: 'items', userId, items },
+      'routing-context-failed',
+    )
+    if (!queued) throw error
     return
   }
-
-  const primaryUser = await deps.db.getPrimaryUser()
-
-  // SYSTEM_USER_ID in the exclusion set is a global veto, not a per-user one
-  const exclusionMap = await deps.db.getExclusionMap()
-  if (signal.aborted) return
+  if (!context) return
+  const { user, primaryUser, exclusionMap } = context
 
   deps.logger.debug(
     { userId, username: user.name, itemCount: items.length },
@@ -177,6 +215,7 @@ export async function routeEnrichedItemsForUser(
   const deferred: Item[] = []
   for (const item of items) {
     if (signal.aborted) return
+    // SYSTEM_USER_ID in the exclusion set is a global veto, not a per-user one
     const excludedUsers = exclusionMap.get(item.key)
     if (excludedUsers?.has(userId) || excludedUsers?.has(SYSTEM_USER_ID)) {
       deps.logger.debug(

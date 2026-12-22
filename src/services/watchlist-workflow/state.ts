@@ -1,5 +1,8 @@
 import type { Config } from '@root/types/config.types.js'
-import type { UserMapEntry } from '@root/types/plex.types.js'
+import type {
+  FriendChangesResult,
+  UserMapEntry,
+} from '@root/types/plex.types.js'
 import type { DeferredRoutingQueue } from '@services/deferred-routing-queue.service.js'
 import type { RssFeedCacheManager } from '@services/plex-watchlist/cache/rss-feed-cache.js'
 import { EtagPoller } from '@services/plex-watchlist/etag/etag-poller.js'
@@ -66,12 +69,17 @@ export class WorkflowState {
   }
 
   updatePlexUuidCache(
-    userMap: Map<string, UserMapEntry>,
+    friendChanges: Pick<FriendChangesResult, 'userMap' | 'complete'>,
     logger: FastifyBaseLogger,
   ): void {
-    this.plexUuidCache = buildPlexUuidCache(userMap, logger)
+    this.plexUuidCache = buildPlexUuidCache(
+      this.plexUuidCache,
+      friendChanges,
+      logger,
+    )
   }
 
+  /** Null means the author is not a friend, and it throws when Plex could not confirm that. */
   async lookupUserByUuid(
     uuid: string,
     deps: Pick<WorkflowDeps, 'logger' | 'plexService'>,

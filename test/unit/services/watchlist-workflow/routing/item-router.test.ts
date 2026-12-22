@@ -130,6 +130,77 @@ describe('routeEnrichedItemsForUser when Plex cannot be checked', () => {
   })
 })
 
+describe('routeEnrichedItemsForUser when a lookup fails', () => {
+  const items = [movieItem('a', 'A'), movieItem('b', 'B')]
+  const lookupError = new Error('database is locked')
+  const lookups = () => ({
+    getUser: vi.fn(async () => USER),
+    getPrimaryUser: vi.fn(async () => PRIMARY_USER),
+    getExclusionMap: vi.fn(async () => new Map<string, Set<number>>()),
+  })
+
+  beforeEach(() => {
+    vi.mocked(routeMovie).mockClear()
+  })
+
+  it.each(['getUser', 'getPrimaryUser', 'getExclusionMap'] as const)(
+    'queues every item once and routes none when %s fails',
+    async (lookup) => {
+      const enqueue = vi.fn()
+      const db = lookups()
+      db[lookup].mockRejectedValue(lookupError)
+      const deps = createWorkflowDeps({
+        db,
+        state: { deferredRoutingQueue: { enqueue } },
+      })
+
+      await routeEnrichedItemsForUser(USER_ID, items, deps)
+
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith({
+        type: 'items',
+        userId: USER_ID,
+        items,
+      })
+      expect(routeMovie).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rethrows the lookup error when there is no queue', async () => {
+    const db = lookups()
+    db.getUser.mockRejectedValue(lookupError)
+    const deps = createWorkflowDeps({
+      db,
+      state: { deferredRoutingQueue: null },
+    })
+
+    await expect(routeEnrichedItemsForUser(USER_ID, items, deps)).rejects.toBe(
+      lookupError,
+    )
+    expect(routeMovie).not.toHaveBeenCalled()
+  })
+
+  it('neither queues nor throws when a new run opened during the failed lookup', async () => {
+    const enqueue = vi.fn()
+    const db = lookups()
+    const deps = createWorkflowDeps({
+      db,
+      state: { deferredRoutingQueue: { enqueue } },
+    })
+    db.getExclusionMap.mockImplementation(async () => {
+      deps.state.endRun()
+      deps.state.beginRun()
+      throw lookupError
+    })
+
+    await expect(
+      routeEnrichedItemsForUser(USER_ID, items, deps),
+    ).resolves.toBeUndefined()
+
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(routeMovie).not.toHaveBeenCalled()
+  })
+})
+
 describe('routing after the run has ended', () => {
   const pollChange: EtagPollResult = {
     changed: true,

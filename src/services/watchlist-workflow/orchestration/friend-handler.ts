@@ -1,12 +1,12 @@
 import type {
   EtagUserInfo,
   Friend,
+  FriendChangesResult,
   Item,
-  UserMapEntry,
 } from '@root/types/plex.types.js'
 import { getOthersWatchlist } from '@services/plex-watchlist/fetching/watchlist-fetcher.js'
 import {
-  linkExistingItems,
+  linkExistingItemsOrCollect,
   processAndSaveNewItems,
 } from '@services/plex-watchlist/orchestration/item-processor.js'
 import {
@@ -154,19 +154,14 @@ export function handleRemovedFriend(
   }
 }
 
-/** Replaces the plexUuid cache with userMap before handling added and removed friends. */
+/** Updates the plexUuid cache before handling added and removed friends. */
 export async function processFriendChanges(
-  params: {
-    added: EtagUserInfo[]
-    removed: EtagUserInfo[]
-    userMap: Map<string, UserMapEntry>
-    mode: 'full' | 'etag'
-  },
+  params: FriendChangesResult & { mode: 'full' | 'etag' },
   deps: WorkflowDeps,
 ): Promise<void> {
-  const { added, removed, userMap, mode } = params
+  const { added, removed, mode } = params
 
-  deps.state.updatePlexUuidCache(userMap, deps.logger)
+  deps.state.updatePlexUuidCache(params, deps.logger)
 
   for (const newFriend of added) {
     if (mode === 'etag') {
@@ -184,9 +179,11 @@ export async function processFriendChanges(
 export interface FriendSyncResult {
   brandNewItems: Item[]
   linkedItems: Item[]
+  /** Items neither saved nor routable yet, because the lookup or the link failed */
+  failedKeys: string[]
 }
 
-// Linked items need routing too: this user may have different router rules than the owner
+/** Throws when the watchlist cannot be read from Plex. Linked items need routing too, as router rules differ per user. */
 export async function syncSingleFriend(
   friend: EtagUserInfo,
   deps: WorkflowDeps,
@@ -208,7 +205,7 @@ export async function syncSingleFriend(
       { userId: friend.userId },
       'Cannot sync friend: missing token or watchlistId',
     )
-    return { brandNewItems: [], linkedItems: [] }
+    return { brandNewItems: [], linkedItems: [], failedKeys: [] }
   }
 
   const friendDataForMap: Friend = {
@@ -218,18 +215,28 @@ export async function syncSingleFriend(
   }
   const friendSet = new Set([[friendDataForMap, token]] as [Friend, string][])
 
+  let usedDbFallback = false
   const userWatchlistMap = await getOthersWatchlist(
     deps.logger,
     friendSet,
     (userId: number) => deps.db.getAllWatchlistItemsForUser(userId),
+    undefined,
+    () => {
+      usedDbFallback = true
+    },
   )
 
-  if (userWatchlistMap.size === 0) {
+  const watchlist = userWatchlistMap.values().next().value
+  if (usedDbFallback || !watchlist) {
+    throw new Error(`Unable to fetch the watchlist of ${friend.username}`)
+  }
+
+  if (watchlist.size === 0) {
     deps.logger.debug(
       { userId: friend.userId },
       'New friend has empty watchlist',
     )
-    return { brandNewItems: [], linkedItems: [] }
+    return { brandNewItems: [], linkedItems: [], failedKeys: [] }
   }
 
   const { allKeys, userKeyMap } = extractKeysAndRelationships(
@@ -250,27 +257,26 @@ export async function syncSingleFriend(
     false,
   )
 
+  const failedKeys: string[] = []
   const processedItems = await processAndSaveNewItems(
     brandNewItems,
     false,
     deps.itemProcessorDeps,
+    undefined,
+    failedKeys,
   )
 
-  await linkExistingItems(existingItemsToLink, {
+  const linked = await linkExistingItemsOrCollect(existingItemsToLink, {
     db: deps.db,
     logger: deps.logger,
     handleLinkedItemsForLabelSync: (linkItems) =>
       handleLinkedItemsForLabelSync(linkItems, removalHandlerDeps),
   })
+  failedKeys.push(...linked.failedKeys)
 
   const brandNewItemsArray: Item[] = []
   for (const items of processedItems.values()) {
     brandNewItemsArray.push(...items)
-  }
-
-  const linkedItemsArray: Item[] = []
-  for (const items of existingItemsToLink.values()) {
-    linkedItemsArray.push(...items)
   }
 
   deps.logger.info(
@@ -278,10 +284,15 @@ export async function syncSingleFriend(
       userId: friend.userId,
       username: friend.username,
       brandNewItems: brandNewItemsArray.length,
-      linkedItems: linkedItemsArray.length,
+      linkedItems: linked.linkedItems.length,
+      failedItems: failedKeys.length,
     },
     'New friend watchlist synced',
   )
 
-  return { brandNewItems: brandNewItemsArray, linkedItems: linkedItemsArray }
+  return {
+    brandNewItems: brandNewItemsArray,
+    linkedItems: linked.linkedItems,
+    failedKeys,
+  }
 }

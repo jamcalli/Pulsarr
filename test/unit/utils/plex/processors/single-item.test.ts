@@ -4,7 +4,10 @@ import type {
   TokenWatchlistItem,
 } from '@root/types/plex.types.js'
 import { PlexRateLimiter } from '@services/plex-watchlist/api/rate-limiter.js'
-import { toItemsSingle } from '@services/plex-watchlist/enrichment/single-item.js'
+import {
+  type EnrichmentMisses,
+  toItemsSingle,
+} from '@services/plex-watchlist/enrichment/single-item.js'
 import { HttpResponse, http } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '../../../../mocks/logger.js'
@@ -89,7 +92,7 @@ describe('plex/processors/single-item', () => {
       expect(result.size).toBe(0)
     })
 
-    it('should collect 404 items when notFoundCollector provided', async () => {
+    it('should collect 404 items when a misses collector is provided', async () => {
       server.use(
         http.get(
           'https://discover.provider.plex.tv/library/metadata/12345',
@@ -99,7 +102,7 @@ describe('plex/processors/single-item', () => {
         ),
       )
 
-      const notFoundCollector: string[] = []
+      const misses: EnrichmentMisses = { notFoundTitles: [], failedIds: [] }
       const result = await toItemsSingle(
         config,
         mockLogger,
@@ -107,11 +110,14 @@ describe('plex/processors/single-item', () => {
         0,
         3,
         undefined,
-        notFoundCollector,
+        misses,
       )
 
       expect(result.size).toBe(0)
-      expect(notFoundCollector).toContain('Test Movie')
+      expect(misses).toEqual({
+        notFoundTitles: ['Test Movie'],
+        failedIds: [],
+      })
     })
 
     it('should handle 429 rate limit with Retry-After header', async () => {
@@ -539,7 +545,7 @@ describe('plex/processors/single-item', () => {
         ),
       )
 
-      const notFoundCollector: string[] = []
+      const misses: EnrichmentMisses = { notFoundTitles: [], failedIds: [] }
       const result = await toItemsSingle(
         config,
         mockLogger,
@@ -547,11 +553,14 @@ describe('plex/processors/single-item', () => {
         0,
         3,
         undefined,
-        notFoundCollector,
+        misses,
       )
 
       expect(result.size).toBe(0)
-      expect(notFoundCollector).toContain('Test Movie')
+      expect(misses).toEqual({
+        notFoundTitles: ['Test Movie'],
+        failedIds: [],
+      })
     })
 
     it('should retry on Plex API error up to maxRetries', async () => {
@@ -600,6 +609,60 @@ describe('plex/processors/single-item', () => {
       vi.useRealTimers()
 
       expect(result.size).toBe(0)
+    })
+
+    it.each([
+      ['a network error', () => HttpResponse.error(), config],
+      ['a server error', () => new HttpResponse(null, { status: 500 }), config],
+      ['a reply without metadata', () => HttpResponse.json({}), config],
+      [
+        'an exhausted rate limit',
+        () => new HttpResponse(null, { status: 429 }),
+        config,
+      ],
+      [
+        'a missing token',
+        () => HttpResponse.json({}),
+        { plexTokens: [] as string[] } as Config,
+      ],
+    ])(
+      'should report the item as failed after %s',
+      async (_name, respond, itemConfig) => {
+        server.use(
+          http.get(
+            'https://discover.provider.plex.tv/library/metadata/12345',
+            respond,
+          ),
+        )
+        const misses: EnrichmentMisses = { notFoundTitles: [], failedIds: [] }
+
+        const result = await toItemsSingle(
+          itemConfig,
+          mockLogger,
+          mockItem,
+          0,
+          0,
+          undefined,
+          misses,
+        )
+
+        expect(result.size).toBe(0)
+        expect(misses).toEqual({ notFoundTitles: [], failedIds: ['12345'] })
+      },
+    )
+
+    it('should not report an empty metadata list as failed', async () => {
+      server.use(
+        http.get(
+          'https://discover.provider.plex.tv/library/metadata/12345',
+          () => HttpResponse.json({ MediaContainer: { Metadata: [] } }),
+        ),
+      )
+      const misses: EnrichmentMisses = { notFoundTitles: [], failedIds: [] }
+
+      await toItemsSingle(config, mockLogger, mockItem, 0, 0, undefined, misses)
+
+      expect(misses).toEqual({ notFoundTitles: [], failedIds: [] })
     })
   })
 })

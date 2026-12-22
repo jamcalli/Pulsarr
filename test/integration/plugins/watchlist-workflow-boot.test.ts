@@ -118,7 +118,12 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
 
     const checkFriendChanges = vi
       .spyOn(app.plexWatchlist, 'checkFriendChanges')
-      .mockResolvedValue({ added: [], removed: [], userMap: new Map() })
+      .mockResolvedValue({
+        added: [],
+        removed: [],
+        userMap: new Map(),
+        complete: true,
+      })
 
     const before = app.watchlistWorkflow.getLastSuccessfulSyncTime()
 
@@ -148,6 +153,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     return app
   }
@@ -272,6 +278,7 @@ describe('watchlist workflow rss mode', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     const routeContent = vi
       .spyOn(app.contentRouter, 'routeContent')

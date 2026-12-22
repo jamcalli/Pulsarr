@@ -8,22 +8,30 @@ import { normalizePosterPath } from '@utils/poster-url.js'
 import type { FastifyBaseLogger } from 'fastify'
 import { fetchRawRssFeed, generateStableKey } from '../fetching/rss-fetcher.js'
 
+const RETRY_BASE_DELAY_MS = 10 * 1000
+const RETRY_MAX_DELAY_MS = 5 * 60 * 1000
+
+interface FeedRetry {
+  attempts: number
+  /** Null while the item is out for processing */
+  dueAt: number | null
+}
+
 interface FeedCache {
   lastFetch: number
   items: Map<string, CachedRssItem>
+  retries: Map<string, FeedRetry>
   etag?: string
 }
 
-export class RssFeedCacheManager {
-  private selfCache: FeedCache = {
-    lastFetch: 0,
-    items: new Map(),
-  }
+function emptyFeedCache(): FeedCache {
+  return { lastFetch: 0, items: new Map(), retries: new Map() }
+}
 
-  private friendsCache: FeedCache = {
-    lastFetch: 0,
-    items: new Map(),
-  }
+export class RssFeedCacheManager {
+  private selfCache = emptyFeedCache()
+
+  private friendsCache = emptyFeedCache()
 
   private readonly log: FastifyBaseLogger
 
@@ -94,21 +102,32 @@ export class RssFeedCacheManager {
       return
     }
 
-    const { newCache } = this.diffAndUpdateCache(feedType, result.items, cache)
-
-    cache.lastFetch = Date.now()
-    cache.items = newCache
-    cache.etag = result.etag
+    this.diffAndUpdateCache(feedType, result.items, result.etag, cache)
 
     this.log.debug(
-      { feed: feedType, itemCount: newCache.size },
+      { feed: feedType, itemCount: cache.items.size },
       'RSS feed cache primed',
     )
   }
 
+  /** Reports the items as new again after a delay that doubles with each call for the same item. */
+  retryItems(feed: 'self' | 'friends', items: CachedRssItem[]): void {
+    const cache = feed === 'self' ? this.selfCache : this.friendsCache
+    for (const { stableKey } of items) {
+      if (!cache.items.has(stableKey)) continue
+
+      const attempts = (cache.retries.get(stableKey)?.attempts ?? 0) + 1
+      const delay = Math.min(
+        RETRY_BASE_DELAY_MS * 2 ** (attempts - 1),
+        RETRY_MAX_DELAY_MS,
+      )
+      cache.retries.set(stableKey, { attempts, dueAt: Date.now() + delay })
+    }
+  }
+
   clearCaches(): void {
-    this.selfCache = { lastFetch: 0, items: new Map() }
-    this.friendsCache = { lastFetch: 0, items: new Map() }
+    this.selfCache = emptyFeedCache()
+    this.friendsCache = emptyFeedCache()
     this.log.debug('RSS feed caches cleared')
   }
 
@@ -149,36 +168,35 @@ export class RssFeedCacheManager {
 
     if (result.notModified) {
       cache.lastFetch = Date.now()
+      const retries = this.takeDueRetries(cache)
       return {
         feed: feedType,
-        changed: false,
-        newItems: [],
+        changed: retries.length > 0,
+        newItems: retries,
         totalItems: cache.items.size,
       }
     }
 
-    const { newItems, newCache } = this.diffAndUpdateCache(
+    const addedItems = this.diffAndUpdateCache(
       feedType,
       result.items,
+      result.etag,
       cache,
     )
-
-    cache.lastFetch = Date.now()
-    cache.items = newCache
-    cache.etag = result.etag
+    const newItems = [...addedItems, ...this.takeDueRetries(cache)]
 
     if (newItems.length > 0) {
       this.log.debug(
         {
           feed: feedType,
-          totalItems: newCache.size,
+          totalItems: cache.items.size,
           newItems: newItems.length,
         },
         'RSS feed processed - new items detected',
       )
     } else {
       this.log.debug(
-        { feed: feedType, totalItems: newCache.size },
+        { feed: feedType, totalItems: cache.items.size },
         'RSS feed processed - no new items',
       )
     }
@@ -187,20 +205,34 @@ export class RssFeedCacheManager {
       feed: feedType,
       changed: newItems.length > 0,
       newItems,
-      totalItems: newCache.size,
+      totalItems: cache.items.size,
     }
   }
 
+  private takeDueRetries(cache: FeedCache): CachedRssItem[] {
+    const now = Date.now()
+    const due: CachedRssItem[] = []
+    for (const [key, retry] of cache.retries) {
+      const item = cache.items.get(key)
+      if (!item || retry.dueAt === null || retry.dueAt > now) continue
+
+      retry.dueAt = null
+      due.push(item)
+    }
+    return due
+  }
+
+  /** Returns the items that were not in the cache before. */
   private diffAndUpdateCache(
     feedType: 'self' | 'friends',
     items: RssWatchlistItem[],
+    etag: string | undefined,
     cache: FeedCache,
-  ): { newItems: CachedRssItem[]; newCache: Map<string, CachedRssItem> } {
+  ): CachedRssItem[] {
     const newItems: CachedRssItem[] = []
     const newCache = new Map<string, CachedRssItem>()
 
     for (const item of items) {
-      const stableKey = generateStableKey(item.guids)
       const contentType = this.parseCategory(item.category)
 
       if (!contentType) {
@@ -211,6 +243,13 @@ export class RssFeedCacheManager {
         continue
       }
 
+      const author = item.author ?? ''
+      const guidKey = generateStableKey(item.guids)
+      // Two friends can add the same title, and each of them needs it processed
+      const stableKey =
+        feedType === 'friends' ? `${author}|${guidKey}` : guidKey
+      if (newCache.has(stableKey)) continue
+
       const cachedItem: CachedRssItem = {
         stableKey,
         title: item.title,
@@ -219,7 +258,7 @@ export class RssFeedCacheManager {
         thumb: normalizePosterPath(item.thumbnail?.url) ?? undefined,
         // Title case keeps RSS genres consistent with the genres the API sources store
         genres: parseGenres(item.keywords).map(normalizeGenre).filter(Boolean),
-        author: item.author ?? '',
+        author,
       }
 
       newCache.set(stableKey, cachedItem)
@@ -233,7 +272,14 @@ export class RssFeedCacheManager {
       }
     }
 
-    return { newItems, newCache }
+    cache.lastFetch = Date.now()
+    cache.items = newCache
+    cache.etag = etag
+    for (const key of cache.retries.keys()) {
+      if (!newCache.has(key)) cache.retries.delete(key)
+    }
+
+    return newItems
   }
 
   private parseCategory(category: string): 'movie' | 'show' | null {

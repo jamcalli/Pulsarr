@@ -1,5 +1,6 @@
 import type { User } from '@root/types/config.types.js'
 import type {
+  EtagPollItem,
   EtagPollResult,
   FriendChangesResult,
   Item,
@@ -17,6 +18,7 @@ vi.mock('@services/plex-watchlist/orchestration/unified-processor.js', () => ({
     linkedCount: 0,
     processedItems: [],
     linkedItems: [],
+    failedKeys: [],
   })),
 }))
 
@@ -43,9 +45,10 @@ vi.mock(
 
 vi.mock('@services/watchlist-workflow/orchestration/friend-handler.js', () => ({
   syncSingleFriend: vi.fn(
-    async (): Promise<{ brandNewItems: Item[]; linkedItems: Item[] }> => ({
+    async (): Promise<FriendSyncResult> => ({
       brandNewItems: [],
       linkedItems: [],
+      failedKeys: [],
     }),
   ),
 }))
@@ -56,7 +59,10 @@ import {
   handleStaggeredPollResult,
   refreshFriendsForStaggeredPolling,
 } from '@services/watchlist-workflow/etag/staggered-poller.js'
-import { syncSingleFriend } from '@services/watchlist-workflow/orchestration/friend-handler.js'
+import {
+  type FriendSyncResult,
+  syncSingleFriend,
+} from '@services/watchlist-workflow/orchestration/friend-handler.js'
 import {
   checkInstanceHealth,
   queueForDeferredRouting,
@@ -89,12 +95,17 @@ function enrichedItem(key: string): Item {
   }
 }
 
-function processedResult(processed: Item[], linked: Item[]) {
+function processedResult(
+  processed: Item[],
+  linked: Item[],
+  failedKeys: string[] = [],
+) {
   return {
     brandNewCount: processed.length,
     linkedCount: linked.length,
     processedItems: processed,
     linkedItems: linked,
+    failedKeys,
   }
 }
 
@@ -105,6 +116,7 @@ function friendChanges(
     added: [],
     removed: [],
     userMap: new Map<string, UserMapEntry>(),
+    complete: true,
     ...overrides,
   }
 }
@@ -113,6 +125,8 @@ function createDeps() {
   const etagPoller = {
     establishBaseline: vi.fn(async () => {}),
     invalidateUser: vi.fn(),
+    getCachedItems: vi.fn((): EtagPollItem[] => []),
+    forgetItems: vi.fn(),
   }
   const enqueue = vi.fn()
 
@@ -307,6 +321,51 @@ describe('handleStaggeredPollResult', () => {
   })
 })
 
+describe('handleStaggeredPollResult items to report again', () => {
+  const failed = { id: 'rk-failed', title: 'Failed', type: 'movie' }
+  const result = pollResult({
+    newItems: [{ id: 'rk-1', title: 'New Item', type: 'movie' }, failed],
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(processItemsForUser).mockResolvedValue(
+      processedResult([enrichedItem('rk-1')], [], [failed.id]),
+    )
+  })
+
+  it.each([
+    ['routed', true],
+    ['queued', false],
+  ])(
+    'returns the failed item while the good one is %s',
+    async (_label, available) => {
+      const { deps, parts } = createDeps()
+      vi.mocked(checkInstanceHealth).mockResolvedValue({
+        available,
+        sonarrUnavailable: available ? [] : [1],
+        radarrUnavailable: [],
+        plexServerUnreachable: false,
+      })
+
+      expect(await handleStaggeredPollResult(result, deps)).toEqual([failed])
+
+      expect(routeEnrichedItemsForUser).toHaveBeenCalledTimes(available ? 1 : 0)
+      expect(parts.enqueue).toHaveBeenCalledTimes(available ? 0 : 1)
+    },
+  )
+
+  it('returns nothing when the run ends during processing', async () => {
+    const { deps } = createDeps()
+    vi.mocked(processItemsForUser).mockImplementation(async () => {
+      deps.state.endRun()
+      return processedResult([], [], [failed.id])
+    })
+
+    expect(await handleStaggeredPollResult(result, deps)).toEqual([])
+  })
+})
+
 describe('refreshFriendsForStaggeredPolling', () => {
   let deps: WorkflowDeps
   let parts: ReturnType<typeof createDeps>['parts']
@@ -323,6 +382,7 @@ describe('refreshFriendsForStaggeredPolling', () => {
     vi.mocked(syncSingleFriend).mockResolvedValue({
       brandNewItems: [enrichedItem('brand-new')],
       linkedItems: [enrichedItem('linked')],
+      failedKeys: [],
     })
 
     const created = createDeps()
@@ -341,7 +401,6 @@ describe('refreshFriendsForStaggeredPolling', () => {
 
     const friends = await refreshFriendsForStaggeredPolling(deps)
 
-    expect(parts.updatePlexUuidCache).toHaveBeenCalledWith(userMap, deps.logger)
     expect(friends).toEqual([
       {
         userId: 9,
@@ -352,6 +411,20 @@ describe('refreshFriendsForStaggeredPolling', () => {
     ])
     expect(state.plexUuidCache).toEqual(userMap)
     expect(state.plexUuidCache).not.toBe(userMap)
+  })
+
+  it('keeps known friends in the rotation after an incomplete check', async () => {
+    state.plexUuidCache = new Map([['wl-9', { userId: 9, username: 'known' }]])
+    parts.plexService.checkFriendChanges.mockResolvedValue(
+      friendChanges({
+        userMap: new Map([['wl-10', { userId: 10, username: 'returned' }]]),
+        complete: false,
+      }),
+    )
+
+    const friends = await refreshFriendsForStaggeredPolling(deps)
+
+    expect(friends.map((friend) => friend.userId)).toEqual([9, 10])
   })
 
   it('syncs and routes a newly added friend', async () => {
@@ -436,7 +509,6 @@ describe('refreshFriendsForStaggeredPolling', () => {
 
     const friends = await refreshFriendsForStaggeredPolling(deps)
 
-    expect(parts.etagPoller.establishBaseline).not.toHaveBeenCalled()
     expect(friends).toEqual([
       {
         userId: 11,
@@ -534,14 +606,17 @@ describe('refreshFriendsForStaggeredPolling', () => {
     )
     vi.mocked(syncSingleFriend).mockImplementation(async () => {
       state.endRun()
-      return { brandNewItems: [enrichedItem('brand-new')], linkedItems: [] }
+      return {
+        brandNewItems: [enrichedItem('brand-new')],
+        linkedItems: [],
+        failedKeys: [],
+      }
     })
 
     const friends = await refreshFriendsForStaggeredPolling(deps)
 
     expect(routeEnrichedItemsForUser).not.toHaveBeenCalled()
     expect(queueForDeferredRouting).not.toHaveBeenCalled()
-    expect(parts.etagPoller.establishBaseline).not.toHaveBeenCalled()
     expect(friends).toEqual([
       {
         userId: 11,
@@ -552,7 +627,7 @@ describe('refreshFriendsForStaggeredPolling', () => {
     ])
   })
 
-  it('skips follow-ups and the baseline when the run ends while routing a new friend', async () => {
+  it('skips follow-ups when the run ends while routing a new friend', async () => {
     const newFriend = {
       userId: 11,
       username: 'new-friend',
@@ -570,7 +645,7 @@ describe('refreshFriendsForStaggeredPolling', () => {
 
     expect(routeEnrichedItemsForUser).toHaveBeenCalledTimes(1)
     expect(updateAutoApprovalUserAttribution).not.toHaveBeenCalled()
-    expect(parts.etagPoller.establishBaseline).not.toHaveBeenCalled()
+    expect(parts.etagPoller.forgetItems).not.toHaveBeenCalled()
   })
 
   it('falls back to the supplied cache when the friend check fails', async () => {
@@ -593,5 +668,74 @@ describe('refreshFriendsForStaggeredPolling', () => {
         isPrimary: false,
       },
     ])
+  })
+
+  describe('new friend baseline', () => {
+    const newFriend = {
+      userId: 11,
+      username: 'new-friend',
+      watchlistId: 'wl-11',
+      isPrimary: false,
+    }
+    const cached = ['rk-1', 'rk-2'].map((id) => ({
+      id,
+      title: id,
+      type: 'movie',
+    }))
+
+    beforeEach(() => {
+      parts.plexService.checkFriendChanges.mockResolvedValue(
+        friendChanges({ added: [newFriend] }),
+      )
+      parts.etagPoller.getCachedItems.mockReturnValue(cached)
+    })
+
+    it('is saved before the sync', async () => {
+      await refreshFriendsForStaggeredPolling(deps)
+
+      expect(
+        parts.etagPoller.establishBaseline.mock.invocationCallOrder[0],
+      ).toBeLessThan(vi.mocked(syncSingleFriend).mock.invocationCallOrder[0])
+    })
+
+    it('does not sync when the run ends while it is saved', async () => {
+      parts.etagPoller.establishBaseline.mockImplementation(async () => {
+        state.endRun()
+        state.beginRun()
+      })
+
+      await refreshFriendsForStaggeredPolling(deps)
+
+      expect(syncSingleFriend).not.toHaveBeenCalled()
+    })
+
+    it('forgets only the items that failed to sync', async () => {
+      vi.mocked(syncSingleFriend).mockResolvedValue({
+        brandNewItems: [enrichedItem('rk-1')],
+        linkedItems: [],
+        failedKeys: ['rk-2'],
+      })
+
+      await refreshFriendsForStaggeredPolling(deps)
+
+      expect(parts.etagPoller.forgetItems).toHaveBeenCalledExactlyOnceWith(
+        newFriend,
+        [cached[1]],
+      )
+    })
+
+    it.each([
+      ['sync', syncSingleFriend],
+      ['routing', routeEnrichedItemsForUser],
+    ])('forgets every item when the %s throws', async (_label, step) => {
+      vi.mocked(step).mockRejectedValueOnce(new Error('failed'))
+
+      await refreshFriendsForStaggeredPolling(deps)
+
+      expect(parts.etagPoller.forgetItems).toHaveBeenCalledExactlyOnceWith(
+        newFriend,
+        cached,
+      )
+    })
   })
 })
