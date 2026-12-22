@@ -369,6 +369,49 @@ describe('reconcile', () => {
     )
   })
 
+  describe('friends waiting for their first sync', () => {
+    function waitForSync(userId: number) {
+      state.newFriends.set(`wl-${userId}`, {
+        userId,
+        username: `friend-${userId}`,
+        watchlistId: `wl-${userId}`,
+        isPrimary: false,
+      })
+    }
+
+    beforeEach(() => {
+      waitForSync(2)
+    })
+
+    it('stop waiting after a full sync, except one added while it ran', async () => {
+      vi.mocked(fetchWatchlists).mockImplementationOnce(async () => {
+        waitForSync(3)
+      })
+
+      await reconcile(deps)
+
+      expect([...state.newFriends.keys()]).toEqual(['wl-3'])
+    })
+
+    it('keep waiting when the full sync fails', async () => {
+      vi.mocked(syncWatchlistItems).mockRejectedValueOnce(new Error('db down'))
+
+      await expect(reconcile(deps)).rejects.toThrow('db down')
+
+      expect([...state.newFriends.keys()]).toEqual(['wl-2'])
+    })
+
+    it('keep waiting when the run ends during the full sync', async () => {
+      vi.mocked(fetchWatchlists).mockImplementationOnce(async () => {
+        state.endRun()
+      })
+
+      await reconcile(deps)
+
+      expect([...state.newFriends.keys()]).toEqual(['wl-2'])
+    })
+  })
+
   it('propagates friend check failures and still clears the running flag', async () => {
     parts.plexService.checkFriendChanges.mockRejectedValue(
       new Error('plex down'),

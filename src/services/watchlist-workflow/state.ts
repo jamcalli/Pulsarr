@@ -31,7 +31,7 @@ export class WorkflowState {
   rssFeedCache: RssFeedCacheManager | null = null
   deferredRoutingQueue: DeferredRoutingQueue | null = null
   plexUuidCache: Map<string, UserMapEntry> = new Map()
-  /** Friends an author lookup added, by watchlistId, kept until their whole watchlist is synced. */
+  /** Friends an author lookup added, by watchlistId, kept until their own sync or a full sync finishes. */
   newFriends: Map<string, EtagUserInfo> = new Map()
   rssCheckInterval: NodeJS.Timeout | null = null
   statusSyncDebounceTimer: NodeJS.Timeout | null = null

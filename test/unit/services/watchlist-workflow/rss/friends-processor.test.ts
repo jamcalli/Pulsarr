@@ -434,24 +434,25 @@ describe('processRssFriendsItems', () => {
       expect(routedKeys()).toEqual([[10, ['a1']]])
     })
 
-    it('retries a sync that throws and succeeds on the next call', async () => {
+    it('routes the feed item and retries a sync that throws', async () => {
       remember('uuid-a')
       vi.mocked(syncSingleFriend).mockRejectedValueOnce(new Error('plex down'))
 
       expect(await processRssFriendsItems([feedItem], deps)).toEqual([feedItem])
       expect(syncSingleFriend).toHaveBeenCalledTimes(1)
-      expect(routeEnrichedItemsForUser).not.toHaveBeenCalled()
+      expect(routedKeys()).toEqual([[10, ['a1']]])
       expect(deps.state.newFriends.has('uuid-a')).toBe(true)
 
+      vi.mocked(processItemsForUser).mockResolvedValue(processedResult([], []))
       expect(await processRssFriendsItems([feedItem], deps)).toEqual([])
       expect(routedKeys()).toEqual([
-        [10, ['old-10', 'shared-10']],
         [10, ['a1']],
+        [10, ['old-10', 'shared-10']],
       ])
       expect(deps.state.newFriends.size).toBe(0)
     })
 
-    it('keeps the friend and returns all their items when some keys fail', async () => {
+    it('routes the feed items and returns them all when some older keys fail', async () => {
       remember('uuid-a')
       vi.mocked(syncSingleFriend).mockResolvedValueOnce({
         brandNewItems: [enriched('old-10', 10)],
@@ -462,8 +463,10 @@ describe('processRssFriendsItems', () => {
 
       expect(await processRssFriendsItems(items, deps)).toEqual(items)
 
-      expect(routedKeys()).toEqual([[10, ['old-10']]])
-      expect(enrichRssItems).not.toHaveBeenCalled()
+      expect(routedKeys()).toEqual([
+        [10, ['old-10']],
+        [10, ['a1', 'a2']],
+      ])
       expect(deps.state.newFriends.has('uuid-a')).toBe(true)
     })
 
@@ -523,14 +526,14 @@ describe('processRssFriendsItems', () => {
       expect(syncSingleFriend).toHaveBeenCalledTimes(1)
     })
 
-    it('waits for a running full sync', async () => {
+    it('routes the feed item but leaves the older titles while a full sync runs', async () => {
       remember('uuid-a', 'uuid-b')
       deps.state.isReconciling = true
 
       expect(await processRssFriendsItems([feedItem], deps)).toEqual([feedItem])
 
       expect(syncSingleFriend).not.toHaveBeenCalled()
-      expect(routeEnrichedItemsForUser).not.toHaveBeenCalled()
+      expect(routedKeys()).toEqual([[10, ['a1']]])
       expect([...deps.state.newFriends.keys()]).toEqual(['uuid-a', 'uuid-b'])
     })
 
