@@ -28,7 +28,7 @@
     "tw-animate-css": "^1.3.6"
   },
   "devDependencies": {
-    "@fumadocs/cli": "1.10.3",
+    "@fumadocs/cli": "1.10.4",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/mdx": "^2.0.14",
     "@types/node": "^26.6.5",
