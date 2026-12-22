@@ -26,10 +26,9 @@ reviews:
     - "!**/*.snap"
     - "!**/*.map"
     - "!**/*.{png,jpg,jpeg,gif,svg,webp,ico,woff,woff2}"
-    - "!**/package-lock.json"
     - "!**/yarn.lock"
     - "!**/pnpm-lock.yaml"
-    - "!bun.lock"
+    - "!**/bun.lock"
     - "!src/client/types/api.d.ts"
   path_instructions:
     - path: "migrations/migrations/**"

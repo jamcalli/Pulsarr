@@ -39,9 +39,7 @@
   "baseBranchPatterns": [
     "develop"
   ],
-  "constraints": {
-    "npm": "<13"
-  },
+  "useBaseBranchConfig": "merge",
   "timezone": "UTC",
   "schedule": [
     "before 6am on monday",
@@ -620,9 +618,8 @@
       "minimumReleaseAge": "3 days"
     },
     {
-      "description": "Auto-merge minor and patch Node.js updates in .nvmrc and dockerfile.node",
+      "description": "Auto-merge minor and patch Node.js updates in dockerfile.node",
       "matchManagers": [
-        "nvm",
         "dockerfile"
       ],
       "matchPackageNames": [

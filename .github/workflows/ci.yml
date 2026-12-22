@@ -30,14 +30,8 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Run Biome
         run: biome ci .
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: ".nvmrc"
-          cache: "npm"
-          cache-dependency-path: docs/package-lock.json
       - name: Install docs dependencies
-        run: npm ci --prefix docs
+        run: bun install --frozen-lockfile --cwd docs
       - name: Docs Shared Files Check
         run: bun run docs:sync --check
       - name: TypeScript Check
@@ -51,15 +45,6 @@ jobs:
           }
       - name: Build
         run: bun run build
-      - name: Cache docs Next.js build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: docs/.next/cache
-          key: docs-next-${{ runner.os }}-${{ hashFiles('docs/package-lock.json') }}-${{ hashFiles('docs/app/**', 'docs/components/**', 'docs/lib/**', 'docs/content/**', 'docs/styles/**', 'docs/*.ts') }}
-          restore-keys: |
-            docs-next-${{ runner.os }}-${{ hashFiles('docs/package-lock.json') }}-
-      - name: Build docs
-        run: npm --prefix docs run build
 
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
