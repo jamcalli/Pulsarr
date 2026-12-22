@@ -4,8 +4,8 @@ import {
   DocsPage,
   DocsTitle,
   PageLastUpdate,
-} from '@fumadocs/base-ui/layouts/spacious/page'
-import { createRelativeLink } from '@fumadocs/base-ui/mdx'
+} from 'fumadocs-ui/layouts/spacious/page'
+import { createRelativeLink } from 'fumadocs-ui/mdx'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { OpenAPIPage } from '@/components/api-page'
@@ -28,15 +28,11 @@ export default async function Page(props: PageProps) {
   const page = source.getPage(params.slug)
   if (!page) notFound()
 
-  const MDX = page.data.body
+  const { body: MDX, toc } = await page.data.load()
   const isLanding = page.slugs.length === 0
 
   return (
-    <DocsPage
-      toc={page.data.toc}
-      full={page.data.full}
-      footer={{ enabled: !isLanding }}
-    >
+    <DocsPage toc={toc} full={page.data.full} footer={{ enabled: !isLanding }}>
       <DocsTitle>{page.data.title}</DocsTitle>
       <DocsDescription className="mb-0">
         {page.data.description}

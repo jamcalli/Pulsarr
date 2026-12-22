@@ -690,7 +690,6 @@
         "fumadocs-core",
         "fumadocs-mdx",
         "fumadocs-openapi",
-        "@fumadocs/base-ui",
         "@fumadocs/cli",
         "fumadocs-ui"
       ],
@@ -724,7 +723,6 @@
         "!fumadocs-core",
         "!fumadocs-mdx",
         "!fumadocs-openapi",
-        "!@fumadocs/base-ui",
         "!@fumadocs/cli",
         "!fumadocs-ui",
         "!react",

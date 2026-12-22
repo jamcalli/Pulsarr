@@ -1,5 +1,5 @@
-import { ImageZoom } from '@fumadocs/base-ui/components/image-zoom'
-import defaultMdxComponents from '@fumadocs/base-ui/mdx'
+import { ImageZoom } from 'fumadocs-ui/components/image-zoom'
+import defaultMdxComponents from 'fumadocs-ui/mdx'
 import type { MDXComponents } from 'mdx/types'
 import { CalloutContainer, CalloutDescription } from '@/components/callout'
 import { AlertTitle } from '@/components/ui/alert'
