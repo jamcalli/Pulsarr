@@ -38,13 +38,6 @@ jobs:
         with:
           bun-version-file: ".bun-version"
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: ".nvmrc"
-          cache: "npm"
-          cache-dependency-path: docs/package-lock.json
-
       - name: Pick the deploy target
         id: target
         run: |
@@ -60,7 +53,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Install docs dependencies
-        run: npm ci --prefix docs
+        run: bun install --frozen-lockfile --cwd docs
 
       - name: Generate OpenAPI spec
         run: bun run openapi:generate
@@ -72,12 +65,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: docs/.next/cache
-          key: docs-next-${{ runner.os }}-${{ hashFiles('docs/package-lock.json') }}-${{ hashFiles('docs/app/**', 'docs/components/**', 'docs/lib/**', 'docs/content/**', 'docs/styles/**', 'docs/*.ts') }}
+          key: docs-next-${{ runner.os }}-${{ hashFiles('docs/bun.lock') }}-${{ hashFiles('docs/app/**', 'docs/components/**', 'docs/lib/**', 'docs/content/**', 'docs/styles/**', 'docs/*.ts') }}
           restore-keys: |
-            docs-next-${{ runner.os }}-${{ hashFiles('docs/package-lock.json') }}-
+            docs-next-${{ runner.os }}-${{ hashFiles('docs/bun.lock') }}-
 
       - name: Build documentation
-        run: npm --prefix docs run build
+        run: bun run docs:build
 
       - name: Deploy to GitHub Pages
         env:
