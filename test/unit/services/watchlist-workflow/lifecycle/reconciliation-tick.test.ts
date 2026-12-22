@@ -54,7 +54,7 @@ describe('periodic reconciliation', () => {
       expect(reconcile).not.toHaveBeenCalled()
 
       await vi.advanceTimersByTimeAsync(1)
-      expect(reconcile).toHaveBeenCalledWith({ mode: 'full' }, deps)
+      expect(reconcile).toHaveBeenCalledWith(deps)
       expect(state.reconciliationTimer).not.toBeNull()
       expect(vi.getTimerCount()).toBe(1)
     })
@@ -116,7 +116,7 @@ describe('periodic reconciliation', () => {
       await runPeriodicReconciliation(deps)
 
       expect(timerDuringRun).toBeNull()
-      expect(reconcile).toHaveBeenCalledWith({ mode: 'full' }, deps)
+      expect(reconcile).toHaveBeenCalledWith(deps)
       expect(state.reconciliationTimer).not.toBeNull()
       expect(vi.getTimerCount()).toBe(1)
     })

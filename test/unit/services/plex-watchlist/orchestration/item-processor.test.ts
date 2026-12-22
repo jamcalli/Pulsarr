@@ -10,6 +10,7 @@ vi.mock('@services/plex-watchlist/enrichment/watchlist-processor.js', () => ({
 
 import {
   type ItemProcessorDeps,
+  linkExistingItems,
   processAndSaveNewItems,
 } from '@services/plex-watchlist/orchestration/item-processor.js'
 
@@ -124,5 +125,22 @@ describe('processAndSaveNewItems', () => {
       { onConflict: 'merge' },
     )
     expect(syncLabelForNewWatchlistItem).not.toHaveBeenCalled()
+  })
+})
+
+describe('linkExistingItems', () => {
+  it('throws when the links cannot be saved', async () => {
+    const { deps } = createDeps([])
+    vi.mocked(deps.db.createWatchlistItems).mockRejectedValue(
+      new Error('database is locked'),
+    )
+    const link = new Map([
+      [friend(3), new Set([{ ...item(3, 'a'), guids: [], genres: [] }])],
+    ])
+
+    await expect(linkExistingItems(link, deps)).rejects.toThrow(
+      'database is locked',
+    )
+    expect(deps.handleLinkedItemsForLabelSync).not.toHaveBeenCalled()
   })
 })

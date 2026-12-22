@@ -13,17 +13,18 @@ import {
 } from '../routing/health-checker.js'
 import { routeEnrichedItemsForUser } from '../routing/item-router.js'
 import type { WorkflowDeps } from '../types.js'
-import { enrichRssItems } from './enricher.js'
+import { enrichRssItems, rssItemsToRetry } from './enricher.js'
 
+/** Returns the items to retry. */
 export async function processRssSelfItems(
   items: CachedRssItem[],
   deps: WorkflowDeps,
-): Promise<void> {
+): Promise<CachedRssItem[]> {
   const { signal } = deps.state
   const primaryUser = await deps.db.getPrimaryUser()
   if (!primaryUser) {
     deps.logger.warn('No primary user found, skipping self RSS processing')
-    return
+    return []
   }
   deps.logger.info(
     { userId: primaryUser.id, newItems: items.length },
@@ -35,36 +36,37 @@ export async function processRssSelfItems(
     radarrManager: deps.radarrManager,
     plexServerService: deps.fastify.plexServerService,
     skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-    deferredRoutingQueue: deps.state.deferredRoutingQueue,
     logger: deps.logger,
   })
 
-  const enrichedItems = await enrichRssItems(items, primaryUser.id, {
+  const enrichment = await enrichRssItems(items, primaryUser.id, {
     logger: deps.logger,
     config: deps.config,
   })
 
-  if (enrichedItems.length === 0) {
-    return
+  if (enrichment.enriched.length === 0) {
+    return enrichment.failed
   }
 
-  const tokenItems: TokenWatchlistItem[] = enrichedItems.map((item) => ({
-    id: item.key,
-    title: item.title,
-    type: item.type.toLowerCase(),
-    user_id: item.user_id,
-    status: 'pending' as const,
-    key: item.key,
-    thumb: item.thumb,
-    guids: item.guids,
-    genres: item.genres,
-    ratings: item.ratings,
-    created_at: item.created_at,
-    updated_at: item.updated_at,
-  }))
+  const tokenItems: TokenWatchlistItem[] = enrichment.enriched.map(
+    ({ item }) => ({
+      id: item.key,
+      title: item.title,
+      type: item.type.toLowerCase(),
+      user_id: item.user_id,
+      status: 'pending' as const,
+      key: item.key,
+      thumb: item.thumb,
+      guids: item.guids,
+      genres: item.genres,
+      ratings: item.ratings,
+      created_at: item.created_at,
+      updated_at: item.updated_at,
+    }),
+  )
 
   // Items are persisted before the routing decision so an unhealthy instance cannot lose them
-  const { processedItems, linkedItems } = await processItemsForUser(
+  const { processedItems, linkedItems, failedKeys } = await processItemsForUser(
     {
       user: {
         userId: primaryUser.id,
@@ -75,11 +77,12 @@ export async function processRssSelfItems(
     },
     deps.itemProcessorDeps,
   )
-  if (signal.aborted) return
+  if (signal.aborted) return []
 
+  const retries = rssItemsToRetry(enrichment, failedKeys)
   const allItems: Item[] = [...processedItems, ...linkedItems]
   if (allItems.length === 0) {
-    return
+    return retries
   }
 
   if (!health.available) {
@@ -99,17 +102,17 @@ export async function processRssSelfItems(
         logger: deps.logger,
       },
       {
-        type: 'items',
         userId: primaryUser.id,
         items: allItems,
       },
       'rss-self',
     )
-    return
+    return retries
   }
 
   await routeEnrichedItemsForUser(primaryUser.id, allItems, deps)
-  if (signal.aborted) return
+  if (signal.aborted) return []
   await updateAutoApprovalUserAttribution(deps)
   deps.state.scheduleDebouncedStatusSync(deps)
+  return retries
 }

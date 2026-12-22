@@ -4,11 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkflowDeps } from '../../../../mocks/watchlist-workflow-deps.js'
 
 vi.mock('@services/watchlist-workflow/rss/self-processor.js', () => ({
-  processRssSelfItems: vi.fn(async () => {}),
+  processRssSelfItems: vi.fn(async () => []),
 }))
 
 vi.mock('@services/watchlist-workflow/rss/friends-processor.js', () => ({
-  processRssFriendsItems: vi.fn(async () => {}),
+  processRssFriendsItems: vi.fn(async () => []),
 }))
 
 import {
@@ -50,28 +50,33 @@ function createDeps() {
     }),
   )
 
+  const retryItems = vi.fn()
+
   const deps = createWorkflowDeps({
     config: {
       plexTokens: ['token'],
       selfRss: SELF_URL,
       friendsRss: FRIENDS_URL,
     },
-    state: { rssFeedCache: { checkSelfFeed, checkFriendsFeed } },
+    state: { rssFeedCache: { checkSelfFeed, checkFriendsFeed, retryItems } },
   })
 
-  return { deps, checkSelfFeed, checkFriendsFeed }
+  return { deps, checkSelfFeed, checkFriendsFeed, retryItems }
 }
 
 describe('checkRssFeeds', () => {
   let deps: WorkflowDeps
   let checkSelfFeed: ReturnType<typeof createDeps>['checkSelfFeed']
   let checkFriendsFeed: ReturnType<typeof createDeps>['checkFriendsFeed']
+  let retryItems: ReturnType<typeof createDeps>['retryItems']
 
   beforeEach(() => {
+    vi.clearAllMocks()
     const created = createDeps()
     deps = created.deps
     checkSelfFeed = created.checkSelfFeed
     checkFriendsFeed = created.checkFriendsFeed
+    retryItems = created.retryItems
   })
 
   it('processes the new items each feed reports', async () => {
@@ -87,6 +92,54 @@ describe('checkRssFeeds', () => {
       [rssItem('friends-item')],
       deps,
     )
+  })
+
+  it('retries every self item when processing throws and still processes the friends feed', async () => {
+    vi.mocked(processRssSelfItems).mockRejectedValueOnce(new Error('db down'))
+
+    await checkRssFeeds(deps)
+
+    expect(retryItems).toHaveBeenCalledWith('self', [rssItem('self-item')])
+    expect(retryItems).toHaveBeenCalledWith('friends', [])
+    expect(processRssFriendsItems).toHaveBeenCalledWith(
+      [rssItem('friends-item')],
+      deps,
+    )
+  })
+
+  it('retries only the items a processor returns', async () => {
+    const failed = rssItem('failed')
+    vi.mocked(processRssFriendsItems).mockResolvedValueOnce([failed])
+
+    await checkRssFeeds(deps)
+
+    expect(retryItems.mock.calls).toEqual([
+      ['self', []],
+      ['friends', [failed]],
+    ])
+  })
+
+  it('retries every friends item when processing throws', async () => {
+    vi.mocked(processRssFriendsItems).mockRejectedValueOnce(
+      new Error('db down'),
+    )
+
+    await checkRssFeeds(deps)
+
+    expect(retryItems).toHaveBeenCalledWith('friends', [
+      rssItem('friends-item'),
+    ])
+  })
+
+  it('retries the items when the cache is dropped while they are processed', async () => {
+    vi.mocked(processRssSelfItems).mockImplementationOnce(async () => {
+      deps.state.rssFeedCache = null
+      throw new Error('db down')
+    })
+
+    await checkRssFeeds(deps)
+
+    expect(retryItems).toHaveBeenCalledWith('self', [rssItem('self-item')])
   })
 
   it('does not process fetched items when the run ends during the fetch', async () => {

@@ -1,11 +1,39 @@
+import type { RssDiffResult } from '@root/types/plex.types.js'
+import type { RssFeedCacheManager } from '@services/plex-watchlist/cache/rss-feed-cache.js'
 import type { WorkflowDeps } from '../types.js'
 import { processRssFriendsItems } from './friends-processor.js'
 import { processRssSelfItems } from './self-processor.js'
 
+/** Never throws. Items that failed are handed back to the cache, and a throw counts as all of them failing. */
+async function processFeedResult(
+  result: RssDiffResult,
+  processItems: typeof processRssSelfItems,
+  feedCache: RssFeedCacheManager,
+  deps: WorkflowDeps,
+): Promise<void> {
+  if (!result.changed || result.newItems.length === 0) return
+
+  deps.logger.debug(
+    { newItems: result.newItems.length },
+    `New items detected in ${result.feed} RSS feed`,
+  )
+  let retries = result.newItems
+  try {
+    retries = await processItems(result.newItems, deps)
+  } catch (error) {
+    deps.logger.error(
+      { error, feed: result.feed, itemCount: result.newItems.length },
+      'Error processing new RSS items, retrying them later',
+    )
+  }
+  feedCache.retryItems(result.feed, retries)
+}
+
 export async function checkRssFeeds(deps: WorkflowDeps): Promise<void> {
   const { signal } = deps.state
   try {
-    if (!deps.state.rssFeedCache) {
+    const feedCache = deps.state.rssFeedCache
+    if (!feedCache) {
       deps.logger.warn('RSS feed cache not initialized, skipping check')
       return
     }
@@ -20,33 +48,20 @@ export async function checkRssFeeds(deps: WorkflowDeps): Promise<void> {
     const friendsUrl = deps.config.friendsRss
 
     if (selfUrl) {
-      const selfResult = await deps.state.rssFeedCache.checkSelfFeed(
-        selfUrl,
-        token,
-      )
+      const selfResult = await feedCache.checkSelfFeed(selfUrl, token)
       if (signal.aborted) return
-      if (selfResult.changed && selfResult.newItems.length > 0) {
-        deps.logger.debug(
-          { newItems: selfResult.newItems.length },
-          'New items detected in self RSS feed',
-        )
-        await processRssSelfItems(selfResult.newItems, deps)
-      }
+      await processFeedResult(selfResult, processRssSelfItems, feedCache, deps)
     }
 
     if (friendsUrl) {
-      const friendsResult = await deps.state.rssFeedCache.checkFriendsFeed(
-        friendsUrl,
-        token,
-      )
+      const friendsResult = await feedCache.checkFriendsFeed(friendsUrl, token)
       if (signal.aborted) return
-      if (friendsResult.changed && friendsResult.newItems.length > 0) {
-        deps.logger.debug(
-          { newItems: friendsResult.newItems.length },
-          'New items detected in friends RSS feed',
-        )
-        await processRssFriendsItems(friendsResult.newItems, deps)
-      }
+      await processFeedResult(
+        friendsResult,
+        processRssFriendsItems,
+        feedCache,
+        deps,
+      )
     }
   } catch (error) {
     deps.logger.error(

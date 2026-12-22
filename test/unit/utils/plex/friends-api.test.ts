@@ -259,6 +259,25 @@ describe('plex/friends-api', () => {
       expect(result.hasApiErrors).toBe(true)
     })
 
+    it('should report a reply without a friends payload as an API error', async () => {
+      server.use(
+        http.post('https://community.plex.tv/api', ({ request }) =>
+          HttpResponse.json({
+            data:
+              request.headers.get('X-Plex-Token') === 'good'
+                ? { allFriendsV2: [] }
+                : {},
+          }),
+        ),
+      )
+
+      const config = { plexTokens: ['good', 'bad'] } as Config
+      const result = await getFriends(config, mockLogger)
+
+      expect(result.success).toBe(true)
+      expect(result.hasApiErrors).toBe(true)
+    })
+
     it('should handle network errors', async () => {
       server.use(
         http.post('https://community.plex.tv/api', () => {

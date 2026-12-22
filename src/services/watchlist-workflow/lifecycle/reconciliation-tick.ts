@@ -40,7 +40,7 @@ export async function runPeriodicReconciliation(
   deps.state.clearReconciliationTimer()
 
   try {
-    await reconcile({ mode: 'full' }, deps)
+    await reconcile(deps)
     deps.logger.debug('Periodic reconciliation completed successfully')
   } catch (error) {
     deps.logger.error(

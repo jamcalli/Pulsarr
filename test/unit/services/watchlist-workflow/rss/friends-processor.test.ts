@@ -7,10 +7,9 @@ import { createWorkflowDeps } from '../../../../mocks/watchlist-workflow-deps.js
 
 vi.mock('@services/plex-watchlist/orchestration/unified-processor.js', () => ({
   processItemsForUser: vi.fn(async () => ({
-    brandNewCount: 0,
-    linkedCount: 0,
     processedItems: [],
     linkedItems: [],
+    failedKeys: [],
   })),
 }))
 
@@ -35,9 +34,15 @@ vi.mock(
   }),
 )
 
-vi.mock('@services/watchlist-workflow/rss/enricher.js', () => ({
-  enrichRssItems: vi.fn(async (): Promise<Item[]> => []),
-}))
+vi.mock(
+  '@services/watchlist-workflow/rss/enricher.js',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('@services/watchlist-workflow/rss/enricher.js')
+    >()),
+    enrichRssItems: vi.fn(),
+  }),
+)
 
 import { processItemsForUser } from '@services/plex-watchlist/orchestration/unified-processor.js'
 import { updateAutoApprovalUserAttribution } from '@services/watchlist-workflow/attribution/approval-attributor.js'
@@ -80,12 +85,15 @@ function enriched(key: string, userId: number): Item {
   }
 }
 
-function processedResult(processed: Item[], linked: Item[]) {
+function processedResult(
+  processed: Item[],
+  linked: Item[],
+  failedKeys: string[] = [],
+) {
   return {
-    brandNewCount: processed.length,
-    linkedCount: linked.length,
     processedItems: processed,
     linkedItems: linked,
+    failedKeys,
   }
 }
 
@@ -131,9 +139,13 @@ describe('processRssFriendsItems', () => {
       radarrUnavailable: [],
       plexServerUnreachable: false,
     })
-    vi.mocked(enrichRssItems).mockImplementation(async (items, userId) =>
-      items.map((item) => enriched(item.stableKey, userId)),
-    )
+    vi.mocked(enrichRssItems).mockImplementation(async (items, userId) => ({
+      enriched: items.map((source) => ({
+        source,
+        item: enriched(source.stableKey, userId),
+      })),
+      failed: [],
+    }))
     vi.mocked(processItemsForUser).mockImplementation(async (input) =>
       processedResult(input.items as Item[], []),
     )
@@ -216,14 +228,12 @@ describe('processRssFriendsItems', () => {
 
     expect(queueForDeferredRouting).toHaveBeenCalledTimes(2)
     expect(vi.mocked(queueForDeferredRouting).mock.calls[0][1]).toMatchObject({
-      type: 'items',
       userId: 10,
     })
     expect(vi.mocked(queueForDeferredRouting).mock.calls[0][2]).toBe(
       'rss-friends',
     )
     expect(vi.mocked(queueForDeferredRouting).mock.calls[1][1]).toMatchObject({
-      type: 'items',
       userId: 11,
     })
     expect(routeEnrichedItemsForUser).not.toHaveBeenCalled()
@@ -268,5 +278,88 @@ describe('processRssFriendsItems', () => {
 
     expect(updateAutoApprovalUserAttribution).toHaveBeenCalledTimes(1)
     expect(parts.scheduleDebouncedStatusSync).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns failed items and still routes the good one', async () => {
+    const [good, unlinked, failing] = ['good', 'unlinked', 'failing'].map(
+      (key) => rssItem(key, 'uuid-a'),
+    )
+    vi.mocked(enrichRssItems).mockResolvedValue({
+      enriched: [good, unlinked].map((source) => ({
+        source,
+        item: enriched(source.stableKey, 10),
+      })),
+      failed: [failing],
+    })
+    vi.mocked(processItemsForUser).mockResolvedValue(
+      processedResult([enriched('good', 10)], [], ['unlinked']),
+    )
+
+    const retries = await processRssFriendsItems(
+      [good, unlinked, failing],
+      deps,
+    )
+
+    expect(retries).toEqual([failing, unlinked])
+    expect(routeEnrichedItemsForUser).toHaveBeenCalledWith(
+      10,
+      [expect.objectContaining({ key: 'good' })],
+      deps,
+    )
+  })
+
+  it('returns the items of an author that throws and still handles the next one', async () => {
+    const failing = [rssItem('a1', 'uuid-a'), rssItem('a2', 'uuid-a')]
+    vi.mocked(processItemsForUser).mockRejectedValueOnce(new Error('db down'))
+
+    const retries = await processRssFriendsItems(
+      [...failing, rssItem('b1', 'uuid-b')],
+      deps,
+    )
+
+    expect(retries).toEqual(failing)
+    expect(routeEnrichedItemsForUser).toHaveBeenCalledExactlyOnceWith(
+      11,
+      [expect.objectContaining({ key: 'b1' })],
+      deps,
+    )
+    expect(updateAutoApprovalUserAttribution).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the items of an author whose lookup fails and still handles the next one', async () => {
+    const unconfirmed = rssItem('x1', 'uuid-unconfirmed')
+    parts.lookupUserByUuid.mockRejectedValueOnce(new Error('plex down'))
+
+    const retries = await processRssFriendsItems(
+      [unconfirmed, rssItem('a1', 'uuid-a')],
+      deps,
+    )
+
+    expect(retries).toEqual([unconfirmed])
+    expect(routeEnrichedItemsForUser).toHaveBeenCalledExactlyOnceWith(
+      10,
+      [expect.objectContaining({ key: 'a1' })],
+      deps,
+    )
+  })
+
+  it('does not retry items without a known user', async () => {
+    const retries = await processRssFriendsItems(
+      [rssItem('x1', 'uuid-unknown'), rssItem('orphan', '')],
+      deps,
+    )
+
+    expect(retries).toEqual([])
+  })
+
+  it('returns nothing when the run ends while an author fails', async () => {
+    vi.mocked(processItemsForUser).mockImplementationOnce(async () => {
+      deps.state.endRun()
+      throw new Error('db down')
+    })
+
+    expect(
+      await processRssFriendsItems([rssItem('a1', 'uuid-a')], deps),
+    ).toEqual([])
   })
 })

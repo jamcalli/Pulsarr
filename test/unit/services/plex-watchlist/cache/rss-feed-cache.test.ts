@@ -1,7 +1,11 @@
-import type { RssResponse, RssWatchlistItem } from '@root/types/plex.types.js'
+import type {
+  RssDiffResult,
+  RssResponse,
+  RssWatchlistItem,
+} from '@root/types/plex.types.js'
 import { RssFeedCacheManager } from '@services/plex-watchlist/cache/rss-feed-cache.js'
 import { HttpResponse, http } from 'msw'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMockLogger } from '../../../../mocks/logger.js'
 import { server } from '../../../../setup/msw-setup.js'
 
@@ -172,5 +176,176 @@ describe('RssFeedCacheManager', () => {
     expect(result.totalItems).toBe(1)
     expect(after.self).toEqual(before.self)
     expect(after.friends.itemCount).toBe(1)
+  })
+
+  describe('retryItems', () => {
+    const NOW = 1_000_000
+    let state: FeedState
+    let manager: RssFeedCacheManager
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+      state = { tag: '"etag-1"', body: rssBody(baseItems), seen: [] }
+      server.use(serveFeed(SELF_URL, state))
+      manager = new RssFeedCacheManager(mockLogger)
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const check = () => manager.checkSelfFeed(SELF_URL, 'token')
+    const titles = (result: RssDiffResult) =>
+      result.newItems.map((i) => i.title)
+
+    async function failMovieTwo() {
+      const { newItems } = await check()
+      const failed = newItems.filter((i) => i.title === 'Movie Two')
+      manager.retryItems('self', failed)
+      return failed
+    }
+
+    it('reports the item again on a 304 once it is due, and only once', async () => {
+      await failMovieTwo()
+
+      vi.setSystemTime(NOW + 9_999)
+      expect(await check()).toMatchObject({ changed: false, newItems: [] })
+
+      vi.setSystemTime(NOW + 10_000)
+      const due = await check()
+      expect(due.changed).toBe(true)
+      expect(titles(due)).toEqual(['Movie Two'])
+
+      vi.setSystemTime(NOW + 10_000_000)
+      expect(await check()).toMatchObject({ changed: false, newItems: [] })
+      expect(state.seen).toEqual([null, ...Array(3).fill('"etag-1"')])
+    })
+
+    it('doubles the delay with each failure up to five minutes', async () => {
+      const failed = await failMovieTwo()
+      const delays: number[] = []
+
+      for (let attempt = 0; attempt < 7; attempt++) {
+        const failedAt = Date.now()
+        for (let step = 0; step < 200; step++) {
+          if ((await check()).newItems.length > 0) break
+          vi.setSystemTime(Date.now() + 5_000)
+        }
+        delays.push((Date.now() - failedAt) / 1000)
+        manager.retryItems('self', failed)
+      }
+
+      expect(delays).toEqual([10, 20, 40, 80, 160, 300, 300])
+    })
+
+    it('reports a due retry beside a new item, each once', async () => {
+      await failMovieTwo()
+      state.tag = '"etag-2"'
+      state.body = rssBody([...baseItems, rssItem('Movie Three', 'tmdb://3')])
+      vi.setSystemTime(NOW + 10_000)
+
+      expect(titles(await check())).toEqual(['Movie Three', 'Movie Two'])
+    })
+
+    it('drops the retry of an item that left the feed, and starts over when it returns', async () => {
+      await failMovieTwo()
+      state.tag = '"etag-2"'
+      state.body = rssBody([baseItems[0]])
+      vi.setSystemTime(NOW + 10_000)
+      expect((await check()).newItems).toEqual([])
+
+      state.tag = '"etag-3"'
+      state.body = rssBody(baseItems)
+      expect(titles(await check())).toEqual(['Movie Two'])
+    })
+
+    it('ignores a retry for an item no longer in the feed', async () => {
+      const failed = await failMovieTwo()
+      state.tag = '"etag-2"'
+      state.body = rssBody([baseItems[0]])
+      await check()
+
+      manager.retryItems('self', failed)
+      vi.setSystemTime(NOW + 10_000)
+
+      expect((await check()).newItems).toEqual([])
+    })
+
+    it('reports no retries from a failed fetch and keeps them for the next one', async () => {
+      await failMovieTwo()
+      vi.setSystemTime(NOW + 10_000)
+      server.use(
+        http.get(SELF_URL, () => new HttpResponse(null, { status: 503 }), {
+          once: true,
+        }),
+      )
+
+      expect((await check()).newItems).toEqual([])
+      expect(titles(await check())).toEqual(['Movie Two'])
+    })
+
+    it('clears retries with the caches', async () => {
+      await failMovieTwo()
+      manager.clearCaches()
+      await manager.primeCaches(SELF_URL, undefined, 'token')
+      vi.setSystemTime(NOW + 10_000)
+
+      expect((await check()).newItems).toEqual([])
+    })
+
+    it('leaves the other feed alone', async () => {
+      server.use(
+        serveFeed(FRIENDS_URL, {
+          tag: '"friends-1"',
+          body: rssBody(baseItems),
+          seen: [],
+        }),
+      )
+      await manager.primeCaches(undefined, FRIENDS_URL, 'token')
+      await failMovieTwo()
+      vi.setSystemTime(NOW + 10_000)
+
+      const friends = await manager.checkFriendsFeed(FRIENDS_URL, 'token')
+
+      expect(friends.newItems).toEqual([])
+    })
+  })
+
+  it('reports a title again when a second friend adds it, but not in the self feed', async () => {
+    const byAuthor = (author: string) => ({ ...baseItems[0], author })
+    const body = rssBody([byAuthor('uuid-a')])
+    const selfState: FeedState = { tag: '"1"', body, seen: [] }
+    const friendsState: FeedState = { tag: '"1"', body, seen: [] }
+    server.use(
+      serveFeed(SELF_URL, selfState),
+      serveFeed(FRIENDS_URL, friendsState),
+    )
+    const manager = new RssFeedCacheManager(mockLogger)
+    await manager.primeCaches(SELF_URL, FRIENDS_URL, 'token')
+
+    for (const state of [selfState, friendsState]) {
+      state.tag = '"2"'
+      state.body = rssBody([byAuthor('uuid-b'), byAuthor('uuid-a')])
+    }
+    const friends = await manager.checkFriendsFeed(FRIENDS_URL, 'token')
+    const self = await manager.checkSelfFeed(SELF_URL, 'token')
+
+    expect(friends.newItems.map((i) => i.author)).toEqual(['uuid-b'])
+    expect(self.newItems).toEqual([])
+  })
+
+  it('reports an item listed twice in the feed once', async () => {
+    server.use(
+      serveFeed(SELF_URL, {
+        tag: '"1"',
+        body: rssBody([baseItems[0], baseItems[0]]),
+        seen: [],
+      }),
+    )
+    const manager = new RssFeedCacheManager(mockLogger)
+
+    const result = await manager.checkSelfFeed(SELF_URL, 'token')
+
+    expect(result.newItems).toHaveLength(1)
   })
 })

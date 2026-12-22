@@ -1,17 +1,10 @@
-import type { EtagPollResult, Item } from '@root/types/plex.types.js'
+import type { Item } from '@root/types/plex.types.js'
 import type { InstanceHealthResult } from '@root/types/service-result.types.js'
 import { DeferredRoutingQueue } from '@services/deferred-routing-queue.service.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorkflowDeps } from '../../mocks/watchlist-workflow-deps.js'
 
 const HEALTH_CHECK_INTERVAL_MS = 2 * 60 * 1000
-
-const CHANGE: EtagPollResult = {
-  changed: true,
-  userId: 1,
-  isPrimary: true,
-  newItems: [{ id: 'rk-1', title: 'Queued Movie', type: 'movie' }],
-}
 
 const ITEM: Item = {
   title: 'Queued Movie',
@@ -41,7 +34,6 @@ function createQueue(signal: AbortSignal) {
   })
 
   const callbacks = {
-    routeEtagChange: vi.fn(async () => {}),
     routeItemsForUser: vi.fn(async () => {}),
     onDrained: vi.fn(),
   }
@@ -67,14 +59,16 @@ describe('DeferredRoutingQueue drain', () => {
     const controller = new AbortController()
     const { queue, callbacks } = createQueue(controller.signal)
 
-    queue.enqueue({ type: 'etag', change: CHANGE })
-    queue.enqueue({ type: 'items', userId: 1, items: [ITEM] })
+    queue.enqueue({ userId: 1, items: [ITEM] })
+    queue.enqueue({ userId: 2, items: [ITEM] })
     queue.start()
 
     await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS)
 
-    expect(callbacks.routeEtagChange).toHaveBeenCalledWith(CHANGE)
-    expect(callbacks.routeItemsForUser).toHaveBeenCalledWith(1, [ITEM])
+    expect(callbacks.routeItemsForUser.mock.calls).toEqual([
+      [1, [ITEM]],
+      [2, [ITEM]],
+    ])
     expect(callbacks.onDrained).toHaveBeenCalledTimes(1)
     expect(queue.getQueueSize()).toBe(0)
   })
@@ -83,16 +77,16 @@ describe('DeferredRoutingQueue drain', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const controller = new AbortController()
     const { queue, callbacks } = createQueue(controller.signal)
-    callbacks.routeEtagChange.mockImplementation(async () => {
+    callbacks.routeItemsForUser.mockImplementation(async () => {
       controller.abort()
     })
 
-    queue.enqueue({ type: 'etag', change: CHANGE })
+    queue.enqueue({ userId: 1, items: [ITEM] })
     queue.start()
 
     await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS)
 
-    expect(callbacks.routeEtagChange).toHaveBeenCalledTimes(1)
+    expect(callbacks.routeItemsForUser).toHaveBeenCalledTimes(1)
     expect(callbacks.onDrained).not.toHaveBeenCalled()
   })
 
@@ -102,13 +96,13 @@ describe('DeferredRoutingQueue drain', () => {
     controller.abort()
     const { queue, callbacks } = createQueue(controller.signal)
 
-    queue.enqueue({ type: 'etag', change: CHANGE })
+    queue.enqueue({ userId: 1, items: [ITEM] })
     queue.start()
 
     expect(vi.getTimerCount()).toBe(0)
     await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS * 2)
 
-    expect(callbacks.routeEtagChange).not.toHaveBeenCalled()
+    expect(callbacks.routeItemsForUser).not.toHaveBeenCalled()
   })
 
   it('stops its own health check once the run ends', async () => {
@@ -119,12 +113,12 @@ describe('DeferredRoutingQueue drain', () => {
     queue.start()
     expect(vi.getTimerCount()).toBe(1)
     controller.abort()
-    queue.enqueue({ type: 'etag', change: CHANGE })
+    queue.enqueue({ userId: 1, items: [ITEM] })
 
     await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS)
 
     expect(vi.getTimerCount()).toBe(0)
-    expect(callbacks.routeEtagChange).not.toHaveBeenCalled()
+    expect(callbacks.routeItemsForUser).not.toHaveBeenCalled()
     expect(queue.getQueueSize()).toBe(0)
   })
 
@@ -133,13 +127,12 @@ describe('DeferredRoutingQueue drain', () => {
     const controller = new AbortController()
     const { queue, callbacks } = createQueue(controller.signal)
 
-    queue.enqueue({ type: 'etag', change: CHANGE })
+    queue.enqueue({ userId: 1, items: [ITEM] })
     queue.start()
     controller.abort()
 
     await vi.advanceTimersByTimeAsync(HEALTH_CHECK_INTERVAL_MS)
 
-    expect(callbacks.routeEtagChange).not.toHaveBeenCalled()
     expect(callbacks.routeItemsForUser).not.toHaveBeenCalled()
     expect(callbacks.onDrained).not.toHaveBeenCalled()
   })

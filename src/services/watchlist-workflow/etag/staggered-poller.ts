@@ -1,4 +1,5 @@
 import type {
+  EtagPollItem,
   EtagPollResult,
   EtagUserInfo,
   Item,
@@ -15,11 +16,12 @@ import { routeEnrichedItemsForUser } from '../routing/item-router.js'
 import type { WorkflowDeps } from '../types.js'
 import { buildEtagUserInfoFromMap } from './helpers.js'
 
+/** Returns the new items whose lookup or link failed, so the next poll can report them again. */
 export async function handleStaggeredPollResult(
   result: EtagPollResult,
   deps: WorkflowDeps,
-): Promise<void> {
-  if (!result.changed || result.newItems.length === 0) return
+): Promise<EtagPollItem[]> {
+  if (!result.changed || result.newItems.length === 0) return []
   const { signal } = deps.state
 
   const user = await deps.db.getUser(result.userId)
@@ -28,7 +30,7 @@ export async function handleStaggeredPollResult(
       { userId: result.userId },
       'User not found for staggered poll result',
     )
-    return
+    return []
   }
 
   deps.logger.info(
@@ -45,7 +47,6 @@ export async function handleStaggeredPollResult(
     radarrManager: deps.radarrManager,
     plexServerService: deps.fastify.plexServerService,
     skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-    deferredRoutingQueue: deps.state.deferredRoutingQueue,
     logger: deps.logger,
   })
 
@@ -61,6 +62,26 @@ export async function handleStaggeredPollResult(
     updated_at: now,
   }))
 
+  const { processedItems, linkedItems, failedKeys } = await processItemsForUser(
+    {
+      user: {
+        userId: result.userId,
+        username: user.name,
+        watchlistId: '',
+      },
+      items: tokenItems,
+    },
+    deps.itemProcessorDeps,
+  )
+
+  if (signal.aborted) return []
+
+  const unprocessed = result.newItems.filter((item) =>
+    failedKeys.includes(item.id),
+  )
+  // Linked items need routing too: this user may have different router rules than the owner
+  const allItems: Item[] = [...processedItems, ...linkedItems]
+
   if (!health.available && deps.state.deferredRoutingQueue) {
     deps.logger.warn(
       {
@@ -73,53 +94,22 @@ export async function handleStaggeredPollResult(
       'Instances unavailable, queuing items for deferred routing',
     )
 
-    const { processedItems, linkedItems } = await processItemsForUser(
-      {
-        user: {
-          userId: result.userId,
-          username: user.name,
-          watchlistId: '',
-        },
-        items: tokenItems,
-      },
-      deps.itemProcessorDeps,
-    )
-
-    if (signal.aborted) return
-
-    // Linked items need routing too: this user may have different router rules than the owner
-    const allItemsToQueue: Item[] = [...processedItems, ...linkedItems]
-    if (allItemsToQueue.length > 0) {
+    if (allItems.length > 0) {
       deps.state.deferredRoutingQueue.enqueue({
-        type: 'items',
         userId: result.userId,
-        items: allItemsToQueue,
+        items: allItems,
       })
     }
-    return
+    return unprocessed
   }
 
-  const { processedItems, linkedItems } = await processItemsForUser(
-    {
-      user: {
-        userId: result.userId,
-        username: user.name,
-        watchlistId: '',
-      },
-      items: tokenItems,
-    },
-    deps.itemProcessorDeps,
-  )
-
-  if (signal.aborted) return
-
-  const allItemsToRoute: Item[] = [...processedItems, ...linkedItems]
-  if (allItemsToRoute.length > 0) {
-    await routeEnrichedItemsForUser(result.userId, allItemsToRoute, deps)
-    if (signal.aborted) return
+  if (allItems.length > 0) {
+    await routeEnrichedItemsForUser(result.userId, allItems, deps)
+    if (signal.aborted) return []
     await updateAutoApprovalUserAttribution(deps)
     deps.state.scheduleDebouncedStatusSync(deps)
   }
+  return unprocessed
 }
 
 /** Never throws; on abort or error it returns the friends already in the plexUuid cache. */
@@ -134,7 +124,7 @@ export async function refreshFriendsForStaggeredPolling(
       return buildEtagUserInfoFromMap(deps.state.plexUuidCache)
     }
 
-    deps.state.updatePlexUuidCache(friendChanges.userMap, deps.logger)
+    deps.state.updatePlexUuidCache(friendChanges, deps.logger)
 
     // Health is checked once per cycle: it will not change mid-refresh
     const health =
@@ -144,7 +134,6 @@ export async function refreshFriendsForStaggeredPolling(
             radarrManager: deps.radarrManager,
             plexServerService: deps.fastify.plexServerService,
             skipIfExistsOnPlex: deps.config.skipIfExistsOnPlex,
-            deferredRoutingQueue: deps.state.deferredRoutingQueue,
             logger: deps.logger,
           })
         : null
@@ -155,16 +144,23 @@ export async function refreshFriendsForStaggeredPolling(
         'New friend detected in staggered polling cycle',
       )
 
+      const { etagPoller } = deps.state
+      const friend: EtagUserInfo = {
+        userId: newFriend.userId,
+        username: newFriend.username,
+        isPrimary: false,
+        watchlistId: newFriend.watchlistId,
+      }
+
       try {
-        const { brandNewItems, linkedItems } = await syncSingleFriend(
-          {
-            userId: newFriend.userId,
-            username: newFriend.username,
-            isPrimary: false,
-            watchlistId: newFriend.watchlistId,
-          },
-          deps,
-        )
+        // Saved before the sync so items added during it are reported by the next poll
+        await etagPoller?.establishBaseline(friend)
+        if (signal.aborted) {
+          return buildEtagUserInfoFromMap(deps.state.plexUuidCache)
+        }
+
+        const { brandNewItems, linkedItems, failedKeys } =
+          await syncSingleFriend(friend, deps)
 
         if (signal.aborted) {
           return buildEtagUserInfoFromMap(deps.state.plexUuidCache)
@@ -192,7 +188,6 @@ export async function refreshFriendsForStaggeredPolling(
                 logger: deps.logger,
               },
               {
-                type: 'items',
                 userId: newFriend.userId,
                 items: allItemsToRoute,
               },
@@ -223,15 +218,14 @@ export async function refreshFriendsForStaggeredPolling(
           }
         }
 
-        if (deps.state.etagPoller) {
-          await deps.state.etagPoller.establishBaseline({
-            userId: newFriend.userId,
-            username: newFriend.username,
-            isPrimary: false,
-            watchlistId: newFriend.watchlistId,
-          })
-        }
+        etagPoller?.forgetItems(
+          friend,
+          etagPoller
+            .getCachedItems(friend)
+            .filter((item) => failedKeys.includes(item.id)),
+        )
       } catch (error) {
+        etagPoller?.forgetItems(friend, etagPoller.getCachedItems(friend))
         deps.logger.error(
           { error, username: newFriend.username },
           'Failed to sync new friend in staggered polling',

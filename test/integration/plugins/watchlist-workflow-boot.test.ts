@@ -118,7 +118,12 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
 
     const checkFriendChanges = vi
       .spyOn(app.plexWatchlist, 'checkFriendChanges')
-      .mockResolvedValue({ added: [], removed: [], userMap: new Map() })
+      .mockResolvedValue({
+        added: [],
+        removed: [],
+        userMap: new Map(),
+        complete: true,
+      })
 
     const before = app.watchlistWorkflow.getLastSuccessfulSyncTime()
 
@@ -126,7 +131,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
     const state = workflowState(app.watchlistWorkflow)
     state.beginRun()
     try {
-      await app.watchlistWorkflow.reconcile({ mode: 'full' })
+      await app.watchlistWorkflow.reconcile()
     } finally {
       state.endRun()
     }
@@ -148,6 +153,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     return app
   }
@@ -159,7 +165,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
     state.beginRun()
     state.status = 'running'
     try {
-      await booted.watchlistWorkflow.reconcile({ mode: 'full' })
+      await booted.watchlistWorkflow.reconcile()
 
       expect(state.reconciliationTimer).not.toBeNull()
     } finally {
@@ -174,7 +180,7 @@ describe('watchlist workflow full reconcile', { timeout: 30_000 }, () => {
     const state = workflowState(booted.watchlistWorkflow)
     state.beginRun()
     try {
-      await booted.watchlistWorkflow.reconcile({ mode: 'full' })
+      await booted.watchlistWorkflow.reconcile()
 
       expect(state.reconciliationTimer).toBeNull()
     } finally {
@@ -272,6 +278,7 @@ describe('watchlist workflow rss mode', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     const routeContent = vi
       .spyOn(app.contentRouter, 'routeContent')

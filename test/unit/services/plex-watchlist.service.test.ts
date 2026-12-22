@@ -11,7 +11,10 @@ import {
   getFriends,
   sendFriendRequest,
 } from '@services/plex-watchlist/fetching/friends-api.js'
-import { checkForRemovedFriends } from '@services/plex-watchlist/users/friend-users.js'
+import {
+  checkForRemovedFriends,
+  ensureFriendUsers,
+} from '@services/plex-watchlist/users/friend-users.js'
 import {
   PlexWatchlistService,
   USER_STATUS_CACHE_MS,
@@ -236,6 +239,7 @@ describe('PlexWatchlistService classified users cache', () => {
     const db = { getAllUsers: vi.fn().mockResolvedValue([]) }
     const fastify = {
       caches: new CacheRegistry({ now: () => now }),
+      progress: { emit: vi.fn(), hasActiveConnections: () => false },
       config: { plexTokens: ['admin-token'] },
       plexServerService,
       contentRouter,
@@ -320,5 +324,37 @@ describe('PlexWatchlistService classified users cache', () => {
     expect(plexServerService.clearFriendCaches).toHaveBeenCalledOnce()
     expect(plexServerService.clearUserToken).toHaveBeenCalledWith('Gone')
     expect(contentRouter.clearUserLists).toHaveBeenCalledWith(4)
+  })
+
+  it.each([
+    ['fails for every token', { success: false, hasApiErrors: true }],
+    ['fails for one token', { success: true, hasApiErrors: true }],
+  ])('deletes nobody when the friends request %s', async (_name, outcome) => {
+    vi.mocked(checkForRemovedFriends).mockClear()
+    vi.mocked(getFriends).mockResolvedValue({ ...FRIENDS, ...outcome })
+
+    const changes = await service.checkFriendChanges()
+    await service.getOthersWatchlists()
+
+    expect(changes).toMatchObject({ removed: [], complete: false })
+    expect(checkForRemovedFriends).not.toHaveBeenCalled()
+  })
+
+  it('returns the friends a partial check did find', async () => {
+    const userMap = new Map([['uuid', { userId: 5, username: 'Found' }]])
+    vi.mocked(ensureFriendUsers).mockResolvedValueOnce({ userMap, added: [] })
+    vi.mocked(getFriends).mockResolvedValue({ ...FRIENDS, hasApiErrors: true })
+
+    expect((await service.checkFriendChanges()).userMap).toBe(userMap)
+  })
+
+  it('removes former friends when every token answered', async () => {
+    vi.mocked(checkForRemovedFriends).mockClear().mockResolvedValue([REMOVED])
+
+    const changes = await service.checkFriendChanges()
+    await service.getOthersWatchlists()
+
+    expect(changes).toMatchObject({ removed: [REMOVED], complete: true })
+    expect(checkForRemovedFriends).toHaveBeenCalledTimes(2)
   })
 })

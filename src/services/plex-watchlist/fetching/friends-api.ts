@@ -104,6 +104,9 @@ export const getFriends = async (
         }
 
         hasAnySuccess = true
+      } else {
+        log.warn('Plex returned no friends payload')
+        hasApiErrors = true
       }
     } catch (err) {
       log.warn(`Unable to fetch friends from Plex: ${err}`)

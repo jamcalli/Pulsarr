@@ -1,5 +1,10 @@
 import type { DeferredEntry } from '@services/deferred-routing-queue.service.js'
-import type { HealthCheckDeps, HealthCheckResult } from '../types.js'
+import type { WorkflowState } from '../state.js'
+import type {
+  HealthCheckDeps,
+  HealthCheckResult,
+  WorkflowDeps,
+} from '../types.js'
 
 export async function checkInstanceHealth(
   deps: HealthCheckDeps,
@@ -35,7 +40,8 @@ export async function checkInstanceHealth(
 }
 
 export function queueForDeferredRouting(
-  deps: Pick<HealthCheckDeps, 'deferredRoutingQueue' | 'logger'>,
+  deps: Pick<WorkflowDeps, 'logger'> &
+    Pick<WorkflowState, 'deferredRoutingQueue'>,
   entry: DeferredEntry,
   context: string,
 ): boolean {
@@ -48,33 +54,6 @@ export function queueForDeferredRouting(
   }
 
   deps.deferredRoutingQueue.enqueue(entry)
-  deps.logger.debug(
-    { context, entryType: entry.type },
-    'Queued for deferred routing',
-  )
+  deps.logger.debug({ context }, 'Queued for deferred routing')
   return true
-}
-
-export async function checkHealthAndQueueIfUnavailable(
-  deps: HealthCheckDeps,
-  entry: DeferredEntry,
-  context: string,
-): Promise<{ health: HealthCheckResult; shouldRoute: boolean }> {
-  const health = await checkInstanceHealth(deps)
-
-  if (!health.available) {
-    deps.logger.warn(
-      {
-        context,
-        sonarrUnavailable: health.sonarrUnavailable,
-        radarrUnavailable: health.radarrUnavailable,
-        plexServerUnreachable: health.plexServerUnreachable,
-      },
-      'Some instances unavailable, queuing for deferred routing',
-    )
-    queueForDeferredRouting(deps, entry, context)
-    return { health, shouldRoute: false }
-  }
-
-  return { health, shouldRoute: true }
 }

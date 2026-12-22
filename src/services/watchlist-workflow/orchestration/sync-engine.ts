@@ -476,7 +476,7 @@ export async function syncWatchlistItems(
             deferredRoutingQueue: deps.state.deferredRoutingQueue,
             logger: deps.logger,
           },
-          { type: 'items', userId, items },
+          { userId, items },
           'plex-unreachable',
         )
       }

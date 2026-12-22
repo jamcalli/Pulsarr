@@ -10,7 +10,7 @@ import type { PlexLabelSyncService } from '../../plex-label-sync.service.js'
 import { categorizeItems } from '../sync/item-categorizer.js'
 import {
   type ItemProcessorDeps,
-  linkExistingItems,
+  linkExistingItemsOrCollect,
   processAndSaveNewItems,
 } from './item-processor.js'
 
@@ -20,10 +20,10 @@ export interface ProcessItemsInput {
 }
 
 export interface ProcessItemsResult {
-  brandNewCount: number
-  linkedCount: number
   processedItems: WatchlistItem[]
   linkedItems: WatchlistItem[]
+  /** Items neither saved nor routable yet, because the lookup or the link failed */
+  failedKeys: string[]
 }
 
 export interface UnifiedProcessorDeps {
@@ -56,10 +56,9 @@ export async function processItemsForUser(
 
   if (items.length === 0) {
     return {
-      brandNewCount: 0,
-      linkedCount: 0,
       processedItems: [],
       linkedItems: [],
+      failedKeys: [],
     }
   }
 
@@ -76,10 +75,9 @@ export async function processItemsForUser(
       'No valid keys found in items, skipping',
     )
     return {
-      brandNewCount: 0,
-      linkedCount: 0,
       processedItems: [],
       linkedItems: [],
+      failedKeys: [],
     }
   }
 
@@ -96,6 +94,7 @@ export async function processItemsForUser(
   )
 
   const processedItems: WatchlistItem[] = []
+  const failedKeys: string[] = []
   const brandNewCount = brandNewItems.get(user)?.size ?? 0
 
   if (brandNewCount > 0) {
@@ -108,6 +107,8 @@ export async function processItemsForUser(
       brandNewItems,
       false,
       buildItemProcessorDeps(deps),
+      undefined,
+      failedKeys,
     )
 
     for (const itemSet of processedMap.values()) {
@@ -116,22 +117,22 @@ export async function processItemsForUser(
   }
 
   let linkedItems: WatchlistItem[] = []
-  const linkedItemsSet = existingItemsToLink.get(user)
-  const linkedCount = linkedItemsSet?.size ?? 0
+  const itemsToLinkCount = existingItemsToLink.get(user)?.size ?? 0
 
-  if (linkedCount > 0) {
+  if (itemsToLinkCount > 0) {
     logger.debug(
-      { userId: user.userId, count: linkedCount },
+      { userId: user.userId, count: itemsToLinkCount },
       'Linking existing items to user',
     )
 
-    await linkExistingItems(existingItemsToLink, {
+    const linked = await linkExistingItemsOrCollect(existingItemsToLink, {
       db,
       logger,
       handleLinkedItemsForLabelSync: deps.handleLinkedItemsForLabelSync,
     })
 
-    linkedItems = Array.from(linkedItemsSet ?? [])
+    linkedItems = linked.linkedItems
+    failedKeys.push(...linked.failedKeys)
   }
 
   logger.debug(
@@ -140,14 +141,14 @@ export async function processItemsForUser(
       username: user.username,
       brandNew: brandNewCount,
       linked: linkedItems.length,
+      failed: failedKeys.length,
     },
     'Items processed for user',
   )
 
   return {
-    brandNewCount,
-    linkedCount,
     processedItems,
     linkedItems,
+    failedKeys,
   }
 }

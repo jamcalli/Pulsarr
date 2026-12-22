@@ -4,9 +4,9 @@ import type { FastifyBaseLogger } from 'fastify'
 import { isRateLimitError } from '../api/helpers.js'
 import { PlexRateLimiter } from '../api/rate-limiter.js'
 import type { WatchlistSyncProgress } from '../progress/sync-progress.js'
-import { toItemsSingle } from './single-item.js'
+import { type EnrichmentMisses, toItemsSingle } from './single-item.js'
 
-/** progress.completedItems counts items finished before this batch, so the reported count stays overall across batches. */
+/** Adds the ids of items whose lookup failed to failedIds. progress.completedItems counts items finished before this batch. */
 export const toItemsBatch = async (
   config: Config,
   log: FastifyBaseLogger,
@@ -17,6 +17,7 @@ export const toItemsBatch = async (
     totalItems: number
   },
   initialConcurrencyLimit = 3,
+  failedIds: string[] = [],
 ): Promise<Map<TokenWatchlistItem, Set<Item>>> => {
   const results = new Map<TokenWatchlistItem, Set<Item>>()
   const queue = [...items]
@@ -28,6 +29,7 @@ export const toItemsBatch = async (
   const RECOVERY_THRESHOLD = 5
 
   const notFoundItems: string[] = []
+  const misses: EnrichmentMisses = { notFoundTitles: notFoundItems, failedIds }
 
   const rateLimiter = PlexRateLimiter.getInstance()
 
@@ -58,15 +60,7 @@ export const toItemsBatch = async (
       if (item) {
         processingCount++
 
-        toItemsSingle(
-          config,
-          log,
-          item,
-          0,
-          3,
-          progress?.reporter,
-          notFoundItems,
-        )
+        toItemsSingle(config, log, item, 0, 3, progress?.reporter, misses)
           .then((itemSet) => {
             results.set(item, itemSet)
             processingCount--
@@ -127,6 +121,7 @@ export const toItemsBatch = async (
                 'Error processing item',
               )
               results.set(item, new Set())
+              failedIds.push(item.id)
               batchCompletedCount++
               reportItemDone()
             }

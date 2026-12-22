@@ -2,7 +2,6 @@ import type { Config } from '@root/types/config.types.js'
 import type { Item } from '@root/types/plex.types.js'
 import type { ContentRouterService } from '@services/content-router.service.js'
 import type { DatabaseService } from '@services/database.service.js'
-import type { DeferredRoutingQueue } from '@services/deferred-routing-queue.service.js'
 import type { NotificationService } from '@services/notification.service.js'
 import type { PlexLabelSyncService } from '@services/plex-label-sync.service.js'
 import type { PlexServerService } from '@services/plex-server.service.js'
@@ -57,7 +56,6 @@ export interface HealthCheckDeps {
   radarrManager: RadarrManagerService
   plexServerService?: PlexServerService
   skipIfExistsOnPlex?: boolean
-  deferredRoutingQueue: DeferredRoutingQueue | null
   logger: FastifyBaseLogger
 }
 

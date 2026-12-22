@@ -482,12 +482,10 @@ describe('syncWatchlistItems', () => {
     expect(result.skippedPlexUnreachable).toBe(3)
     expect(enqueue).toHaveBeenCalledTimes(2)
     expect(enqueue).toHaveBeenCalledWith({
-      type: 'items',
       userId: PRIMARY_USER.id,
       items: [primaryShow, primaryMovie],
     })
     expect(enqueue).toHaveBeenCalledWith({
-      type: 'items',
       userId: SECOND_USER.id,
       items: [secondShow],
     })

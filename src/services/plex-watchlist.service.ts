@@ -387,7 +387,7 @@ export class PlexWatchlistService {
     return generateAndSaveRssFeeds(this.rssProcessorDeps)
   }
 
-  /** Also creates and deletes DB users, and returns empty changes without touching the DB if the friends API fails. */
+  /** Also creates DB users, and deletes former friends only when every token answered. */
   async checkFriendChanges(): Promise<FriendChangesResult> {
     if (this.config.plexTokens.length === 0) {
       throw new Error('No Plex token configured')
@@ -399,12 +399,15 @@ export class PlexWatchlistService {
       this.log.warn(
         'Friend API completely failed - skipping cleanup to prevent data loss',
       )
-      return { added: [], removed: [], userMap: new Map() }
+      return { added: [], removed: [], userMap: new Map(), complete: false }
     }
 
     await this.ensureTokenUsers()
 
-    const removed = await this.checkForRemovedFriends(friendsResult.friends)
+    const complete = !friendsResult.hasApiErrors
+    const removed = complete
+      ? await this.checkForRemovedFriends(friendsResult.friends)
+      : []
 
     const { userMap, added } = await this.ensureFriendUsers(
       friendsResult.friends,
@@ -417,7 +420,7 @@ export class PlexWatchlistService {
       )
     }
 
-    return { added, removed, userMap }
+    return { added, removed, userMap, complete }
   }
 
   private async syncOthersWatchlists(
@@ -438,15 +441,15 @@ export class PlexWatchlistService {
       }
     }
 
-    if (friendsResult.hasApiErrors) {
-      this.log.warn(
-        'Partial friend API failures detected - proceeding with available data',
-      )
-    }
-
     await this.ensureTokenUsers()
 
-    await this.checkForRemovedFriends(friendsResult.friends)
+    if (friendsResult.hasApiErrors) {
+      this.log.warn(
+        'Partial friend API failures detected - proceeding with available data and skipping cleanup',
+      )
+    } else {
+      await this.checkForRemovedFriends(friendsResult.friends)
+    }
 
     if (friendsResult.friends.size === 0) {
       this.log.debug('You do not appear to have any friends... 😢')

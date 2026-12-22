@@ -60,6 +60,7 @@ describe('watchlist workflow start and stop races', { timeout: 30_000 }, () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     return booted
   }

@@ -30,16 +30,6 @@ const FRIEND_ITEMS_QUERY = `query GetFriendWatchlistItems($user: UserInput!) {
   }
 }`
 
-const FRIEND_ETAG_QUERY = `query GetFriendWatchlistEtag($user: UserInput!) {
-  userV2(user: $user) {
-    ... on User {
-      watchlist(first: 2) {
-        nodes { id }
-      }
-    }
-  }
-}`
-
 const STAGGERED_CYCLE_MS = 5 * 60 * 1000
 
 const STAGGERED_JITTER_PERCENT = 0.1
@@ -62,7 +52,7 @@ export class EtagPoller {
   private staggeredCurrentIndex = 0
 
   private onUserChangedCallback:
-    | ((result: EtagPollResult) => Promise<void>)
+    | ((result: EtagPollResult) => Promise<EtagPollItem[]>)
     | null = null
 
   private onCycleStartCallback: (() => Promise<EtagUserInfo[]>) | null = null
@@ -76,6 +66,7 @@ export class EtagPoller {
     private readonly log: FastifyBaseLogger,
   ) {}
 
+  /** For newly added friends. A failed fetch saves an empty list, so the next poll reports every item. */
   async establishBaseline(user: EtagUserInfo): Promise<void> {
     const token = this.getConfig().plexTokens?.[0]
     if (!token) {
@@ -92,7 +83,8 @@ export class EtagPoller {
         username: user.username,
         userId: user.userId,
       }
-      await this.establishFriendBaseline(token, friend, user.userId)
+      const fetched = await this.fetchFriendItems(token, friend, user.userId)
+      this.cacheFriendItems(friend, 'error' in fetched ? [] : fetched.items)
     }
 
     this.log.debug(
@@ -101,6 +93,7 @@ export class EtagPoller {
     )
   }
 
+  /** Users with a saved list keep it, since a refresh would hide items added since the last poll. */
   async establishAllBaselines(
     primaryUserId: number,
     friends: EtagUserInfo[],
@@ -112,19 +105,22 @@ export class EtagPoller {
     }
     this.adoptToken(token)
 
-    await this.establishPrimaryBaseline(token, primaryUserId)
-    this.log.debug(
-      { userId: primaryUserId },
-      'Primary user watchlist baseline established',
-    )
+    if (!this.cache.has(`primary:${primaryUserId}`)) {
+      await this.establishPrimaryBaseline(token, primaryUserId)
+      this.log.debug(
+        { userId: primaryUserId },
+        'Primary user watchlist baseline established',
+      )
+    }
 
     const limit = pLimit(2)
-    const friendsWithWatchlist = friends.filter(
+    const friendsWithoutBaseline = friends.filter(
       (user): user is EtagUserInfo & { watchlistId: string } =>
-        typeof user.watchlistId === 'string',
+        typeof user.watchlistId === 'string' &&
+        !this.cache.has(this.cacheKey(user)),
     )
     await Promise.all(
-      friendsWithWatchlist.map((user) =>
+      friendsWithoutBaseline.map((user) =>
         limit(async () => {
           const friend: Friend = {
             watchlistId: user.watchlistId,
@@ -142,63 +138,25 @@ export class EtagPoller {
     )
   }
 
-  async checkAllEtags(
-    primaryUserId: number,
-    friends: EtagUserInfo[],
-  ): Promise<EtagPollResult[]> {
-    const token = this.getConfig().plexTokens?.[0]
-    if (!token) {
-      this.log.warn('Cannot check watchlists: no Plex token configured')
-      return []
-    }
-    this.adoptToken(token)
-
-    const results: EtagPollResult[] = []
-
-    const primaryResult = await this.checkPrimary(token, primaryUserId)
-    if (primaryResult.changed || primaryResult.error) {
-      results.push(primaryResult)
-    }
-
-    const limit = pLimit(2)
-    const friendsWithWatchlist = friends.filter(
-      (user): user is EtagUserInfo & { watchlistId: string } =>
-        typeof user.watchlistId === 'string',
-    )
-    const friendResults = await Promise.all(
-      friendsWithWatchlist.map((user) =>
-        limit(async () => {
-          const friend: Friend = {
-            watchlistId: user.watchlistId,
-            username: user.username,
-            userId: user.userId,
-          }
-          return this.checkFriend(token, friend, user.userId)
-        }),
-      ),
-    )
-
-    for (const result of friendResults) {
-      if (result.changed || result.error) {
-        results.push(result)
-      }
-    }
-
-    const changedCount = results.filter((r) => r.changed).length
-    const errorCount = results.filter((r) => r.error).length
-    this.log.debug(
-      { changedCount, errorCount, totalChecked: 1 + friends.length },
-      'Watchlist change check completed',
-    )
-
-    return results
+  getCachedItems(user: EtagUserInfo): EtagPollItem[] {
+    return this.cache.get(this.cacheKey(user))?.items ?? []
   }
 
-  getCachedItems(user: EtagUserInfo): EtagPollItem[] {
-    const cacheKey = user.isPrimary
+  private cacheKey(user: EtagUserInfo): string {
+    return user.isPrimary
       ? `primary:${user.userId}`
       : `friend:${user.watchlistId}`
-    return this.cache.get(cacheKey)?.items ?? []
+  }
+
+  /** The next check of that user reports these items as new again. */
+  forgetItems(user: EtagUserInfo, items: EtagPollItem[]): void {
+    if (items.length === 0) return
+    const cached = this.cache.get(this.cacheKey(user))
+    if (!cached) return
+
+    cached.items = this.diffItems(cached.items, items)
+    // A kept ETag would answer the next check with a 304 and hide these items
+    cached.etag = null
   }
 
   invalidateUser(userId: number, watchlistId?: string): void {
@@ -233,10 +191,11 @@ export class EtagPoller {
     return new Map(this.cache)
   }
 
+  /** onUserChanged returns the items to report again on the next poll, and a throw means all of them. */
   startStaggeredPolling(
     primaryUserId: number,
     friends: EtagUserInfo[],
-    onUserChanged: (result: EtagPollResult) => Promise<void>,
+    onUserChanged: (result: EtagPollResult) => Promise<EtagPollItem[]>,
     onCycleStart: () => Promise<EtagUserInfo[]>,
   ): void {
     if (this.isStaggeredPollingActive) {
@@ -405,7 +364,14 @@ export class EtagPoller {
 
         if (result.changed && result.newItems.length > 0) {
           if (this.onUserChangedCallback) {
-            await this.onUserChangedCallback(result)
+            let unprocessed = result.newItems
+            try {
+              unprocessed = await this.onUserChangedCallback(result)
+            } finally {
+              if (this.isLoopCurrent(generation)) {
+                this.forgetItems(user, unprocessed)
+              }
+            }
           }
         }
       } catch (error) {
@@ -457,7 +423,11 @@ export class EtagPoller {
 
       const etag = response.headers.get('etag')
       const data = (await response.json()) as DiscoverWatchlistResponse
-      const items = this.parseDiscoverItems(data)
+      if (!data.MediaContainer) {
+        this.log.warn({ userId }, 'Primary baseline response has no watchlist')
+        return
+      }
+      const items = this.parseDiscoverItems(data.MediaContainer)
       if (this.isStaleLoop(generation)) return
 
       if (!etag) {
@@ -482,10 +452,20 @@ export class EtagPoller {
     userId: number,
     generation?: number,
   ): Promise<void> {
-    const cacheKey = `friend:${friend.watchlistId}`
+    const fetched = await this.fetchFriendItems(token, friend, userId)
+    if ('error' in fetched || this.isStaleLoop(generation)) return
 
+    this.cacheFriendItems(friend, fetched.items)
+  }
+
+  /** Never throws, a failed request is logged and comes back as an error. */
+  private async fetchFriendItems(
+    token: string,
+    friend: Friend,
+    userId: number,
+  ): Promise<{ items: EtagPollItem[] } | { error: string }> {
     try {
-      const itemsResponse = await fetch('https://community.plex.tv/api', {
+      const response = await fetch('https://community.plex.tv/api', {
         method: 'POST',
         headers: communityHeaders(token),
         body: JSON.stringify({
@@ -495,66 +475,51 @@ export class EtagPoller {
         signal: AbortSignal.timeout(PLEX_API_TIMEOUT_MS),
       })
 
-      if (!itemsResponse.ok) {
+      if (!response.ok) {
+        const error = `GraphQL fetch error: ${response.status}`
         this.log.warn(
-          { userId, username: friend.username, status: itemsResponse.status },
-          'Failed to fetch items for friend baseline',
+          { userId, username: friend.username, status: response.status },
+          error,
         )
-        return
+        return { error }
       }
 
-      const itemsData =
-        (await itemsResponse.json()) as GraphQLWatchlistPollResponse
+      const data = (await response.json()) as GraphQLWatchlistPollResponse
 
-      if (itemsData.errors?.length) {
+      if (data.errors?.length) {
+        const error = `GraphQL errors: ${data.errors.map((e) => e.message).join(', ')}`
         this.log.warn(
-          { userId, username: friend.username, errors: itemsData.errors },
-          `GraphQL errors while fetching items for friend baseline: ${itemsData.errors.map((e) => e.message).join(', ')}`,
+          { userId, username: friend.username, errors: data.errors },
+          error,
         )
-        return
+        return { error }
       }
 
-      const items = this.parseGraphQLItems(itemsData)
-
-      // GraphQL ETags depend on the query, so the probe must always ask for the same 2 items
-      const etagResponse = await fetch('https://community.plex.tv/api', {
-        method: 'POST',
-        headers: communityHeaders(token),
-        body: JSON.stringify({
-          query: FRIEND_ETAG_QUERY,
-          variables: { user: { id: friend.watchlistId } },
-        }),
-        signal: AbortSignal.timeout(PLEX_API_TIMEOUT_MS),
-      })
-
-      if (!etagResponse.ok) {
-        this.log.warn(
-          { userId, username: friend.username, status: etagResponse.status },
-          'Failed to establish friend watchlist baseline',
-        )
-        return
+      const nodes = data.data?.userV2?.watchlist?.nodes
+      if (!nodes) {
+        const error = 'GraphQL response has no watchlist'
+        this.log.debug({ userId, username: friend.username }, error)
+        return { error }
       }
 
-      const etag = etagResponse.headers.get('etag')
-      if (this.isStaleLoop(generation)) return
-
-      if (!etag) {
-        this.log.warn(
-          { userId, username: friend.username },
-          'Friend baseline response missing ETag header - caching items without ETag',
-        )
+      return {
+        items: nodes.map(({ id, title, type }) => ({ id, title, type })),
       }
-      this.cache.set(cacheKey, {
-        etag,
-        lastCheck: Date.now(),
-        items,
-      })
     } catch (error) {
       this.log.error(
         { error, userId, username: friend.username },
-        'Error establishing friend baseline',
+        'Error fetching friend watchlist',
       )
+      return { error: errorMessage(error) }
     }
+  }
+
+  private cacheFriendItems(friend: Friend, items: EtagPollItem[]): void {
+    this.cache.set(`friend:${friend.watchlistId}`, {
+      etag: null,
+      lastCheck: Date.now(),
+      items,
+    })
   }
 
   private async checkPrimary(
@@ -605,7 +570,18 @@ export class EtagPoller {
 
       const newEtag = response.headers.get('etag')
       const data = (await response.json()) as DiscoverWatchlistResponse
-      const freshItems = this.parseDiscoverItems(data)
+      if (!data.MediaContainer) {
+        const errorMsg = 'Primary API response has no watchlist'
+        this.log.warn({ userId }, errorMsg)
+        return {
+          changed: false,
+          userId,
+          isPrimary: true,
+          newItems: [],
+          error: errorMsg,
+        }
+      }
+      const freshItems = this.parseDiscoverItems(data.MediaContainer)
 
       if (this.isStaleLoop(generation)) {
         return { changed: false, userId, isPrimary: true, newItems: [] }
@@ -652,141 +628,40 @@ export class EtagPoller {
     userId: number,
     generation?: number,
   ): Promise<EtagPollResult> {
-    const cacheKey = `friend:${friend.watchlistId}`
-    const cached = this.cache.get(cacheKey)
+    const unchanged = { changed: false, userId, isPrimary: false, newItems: [] }
+    const cached = this.cache.get(`friend:${friend.watchlistId}`)
 
     if (!cached) {
       await this.establishFriendBaseline(token, friend, userId, generation)
-      return { changed: false, userId, isPrimary: false, newItems: [] }
+      return unchanged
     }
 
-    try {
-      // The friends GraphQL API never answers 304, so a 2-item query is the cheapest change probe
-      const checkResponse = await fetch('https://community.plex.tv/api', {
-        method: 'POST',
-        headers: communityHeaders(token),
-        body: JSON.stringify({
-          query: FRIEND_ETAG_QUERY,
-          variables: { user: { id: friend.watchlistId } },
-        }),
-        signal: AbortSignal.timeout(PLEX_API_TIMEOUT_MS),
-      })
+    const fetched = await this.fetchFriendItems(token, friend, userId)
+    if ('error' in fetched) return { ...unchanged, error: fetched.error }
+    if (this.isStaleLoop(generation)) return unchanged
 
-      if (!checkResponse.ok) {
-        const errorMsg = `GraphQL check error: ${checkResponse.status}`
-        this.log.warn(
-          { userId, username: friend.username, status: checkResponse.status },
-          errorMsg,
-        )
-        return {
-          changed: false,
-          userId,
-          isPrimary: false,
-          newItems: [],
-          error: errorMsg,
-        }
-      }
+    const newItems = this.diffItems(fetched.items, cached.items)
+    this.cacheFriendItems(friend, fetched.items)
 
-      const newEtag = checkResponse.headers.get('etag')
-
-      if (newEtag && newEtag === cached.etag) {
-        return { changed: false, userId, isPrimary: false, newItems: [] }
-      }
-
-      const fullResponse = await fetch('https://community.plex.tv/api', {
-        method: 'POST',
-        headers: communityHeaders(token),
-        body: JSON.stringify({
-          query: FRIEND_ITEMS_QUERY,
-          variables: { user: { id: friend.watchlistId } },
-        }),
-        signal: AbortSignal.timeout(PLEX_API_TIMEOUT_MS),
-      })
-
-      if (!fullResponse.ok) {
-        const errorMsg = `GraphQL fetch error: ${fullResponse.status}`
-        this.log.warn(
-          { userId, username: friend.username, status: fullResponse.status },
-          errorMsg,
-        )
-        return {
-          changed: false,
-          userId,
-          isPrimary: false,
-          newItems: [],
-          error: errorMsg,
-        }
-      }
-
-      const data = (await fullResponse.json()) as GraphQLWatchlistPollResponse
-
-      if (data.errors?.length) {
-        const errorMsg = `GraphQL errors: ${data.errors.map((e) => e.message).join(', ')}`
-        this.log.warn(
-          { userId, username: friend.username, errors: data.errors },
-          errorMsg,
-        )
-        return {
-          changed: false,
-          userId,
-          isPrimary: false,
-          newItems: [],
-          error: errorMsg,
-        }
-      }
-
-      const freshItems = this.parseGraphQLItems(data)
-
-      if (this.isStaleLoop(generation)) {
-        return { changed: false, userId, isPrimary: false, newItems: [] }
-      }
-
-      const newItems = this.diffItems(freshItems, cached.items)
-
-      if (!newEtag) {
-        this.log.warn(
-          { userId, username: friend.username },
-          'GraphQL API response missing ETag header - caching items without ETag',
-        )
-      }
-      this.cache.set(cacheKey, {
-        etag: newEtag,
-        lastCheck: Date.now(),
-        items: freshItems,
-      })
-
-      if (newItems.length > 0) {
-        this.log.debug(
-          { userId, username: friend.username, newItemCount: newItems.length },
-          'Friend watchlist has new items',
-        )
-      }
-
-      return {
-        changed: newItems.length > 0,
-        userId,
-        isPrimary: false,
-        newItems,
-      }
-    } catch (error) {
-      const errorMsg = errorMessage(error)
-      this.log.error(
-        { error, userId, username: friend.username },
-        'Error checking friend watchlist',
+    if (newItems.length > 0) {
+      this.log.debug(
+        { userId, username: friend.username, newItemCount: newItems.length },
+        'Friend watchlist has new items',
       )
-      return {
-        changed: false,
-        userId,
-        isPrimary: false,
-        newItems: [],
-        error: errorMsg,
-      }
+    }
+
+    return {
+      changed: newItems.length > 0,
+      userId,
+      isPrimary: false,
+      newItems,
     }
   }
 
-  private parseDiscoverItems(data: DiscoverWatchlistResponse): EtagPollItem[] {
-    const metadata = data.MediaContainer?.Metadata ?? []
-    return metadata
+  private parseDiscoverItems(
+    container: NonNullable<DiscoverWatchlistResponse['MediaContainer']>,
+  ): EtagPollItem[] {
+    return (container.Metadata ?? [])
       .filter((m) => m.key || m.ratingKey)
       .map((m) => {
         const key = discoverItemKey(m.key)
@@ -796,17 +671,6 @@ export class EtagPoller {
           type: m.type ?? 'unknown',
         }
       })
-  }
-
-  private parseGraphQLItems(
-    data: GraphQLWatchlistPollResponse,
-  ): EtagPollItem[] {
-    const nodes = data.data?.userV2?.watchlist?.nodes ?? []
-    return nodes.map((node) => ({
-      id: node.id,
-      title: node.title,
-      type: node.type,
-    }))
   }
 
   private diffItems(

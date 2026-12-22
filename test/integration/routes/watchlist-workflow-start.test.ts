@@ -116,6 +116,7 @@ describe('POST /v1/watchlist-workflow/start-background', () => {
       added: [],
       removed: [],
       userMap: new Map(),
+      complete: true,
     })
     vi.spyOn(app.plexWatchlist, 'getSelfWatchlist').mockResolvedValue({
       total: 0,

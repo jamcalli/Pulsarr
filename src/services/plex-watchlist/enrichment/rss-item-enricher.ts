@@ -20,6 +20,11 @@ export interface EnrichedRssMetadata {
   ratings?: ItemRatings
 }
 
+export type GuidLookup =
+  | { status: 'found'; metadata: EnrichedRssMetadata }
+  | { status: 'none' }
+  | { status: 'failed' }
+
 export interface GuidLookupConfig {
   token: string
   timeout?: number
@@ -46,7 +51,7 @@ export function selectPrimaryGuid(
   )
 }
 
-/** Takes the tmdb://123 guid form, and returns null on no match or any failure without throwing. */
+/** Never throws. Takes the tmdb://123 guid form, `none` is final and `failed` is worth retrying. */
 export async function lookupByGuid(
   config: GuidLookupConfig,
   log: FastifyBaseLogger,
@@ -54,7 +59,7 @@ export async function lookupByGuid(
   contentType: 'movie' | 'show',
   retryCount = 0,
   maxRetries = 3,
-): Promise<EnrichedRssMetadata | null> {
+): Promise<GuidLookup> {
   const rateLimiter = PlexRateLimiter.getInstance()
 
   try {
@@ -89,12 +94,12 @@ export async function lookupByGuid(
         )
       }
       log.warn({ guid, retryCount }, 'Max retries exceeded for GUID lookup')
-      return null
+      return { status: 'failed' }
     }
 
     if (response.status === 404) {
       log.debug({ guid }, 'GUID not found in Plex catalog')
-      return null
+      return { status: 'none' }
     }
 
     if (!response.ok) {
@@ -116,24 +121,32 @@ export async function lookupByGuid(
       }
     }
 
-    const metadata = json.MediaContainer?.Metadata?.[0]
+    if (!json.MediaContainer) {
+      log.warn({ guid }, 'GUID lookup response has no MediaContainer')
+      return { status: 'failed' }
+    }
+
+    const metadata = json.MediaContainer.Metadata?.[0]
 
     if (!metadata?.ratingKey) {
       log.debug({ guid }, 'No metadata found for GUID')
-      return null
+      return { status: 'none' }
     }
 
     const imdbVotes = imdbRatingCount(metadata, json.MediaContainer)
     const ratings = parseRatings(metadata.Rating, imdbVotes)
 
     return {
-      ratingKey: metadata.ratingKey,
-      title: metadata.title ?? '',
-      type: contentType,
-      thumb: normalizePosterPath(metadata.thumb) ?? undefined,
-      guids: collectGuidsFromMetadata(metadata),
-      genres: metadata.Genre?.map((g) => g.tag).filter(Boolean) ?? [],
-      ratings,
+      status: 'found',
+      metadata: {
+        ratingKey: metadata.ratingKey,
+        title: metadata.title ?? '',
+        type: contentType,
+        thumb: normalizePosterPath(metadata.thumb) ?? undefined,
+        guids: collectGuidsFromMetadata(metadata),
+        genres: metadata.Genre?.map((g) => g.tag).filter(Boolean) ?? [],
+        ratings,
+      },
     }
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
@@ -141,11 +154,11 @@ export async function lookupByGuid(
     } else {
       log.warn({ error, guid }, 'Failed to lookup GUID')
     }
-    return null
+    return { status: 'failed' }
   }
 }
 
-/** Keyed by the normalized primary guid, leaving out items with no usable guid or no match. */
+/** Keyed by the normalized primary guid, leaving out items with no usable guid, no match or a failed lookup. */
 export async function batchLookupByGuid(
   config: GuidLookupConfig,
   log: FastifyBaseLogger,
@@ -161,9 +174,9 @@ export async function batchLookupByGuid(
     }
 
     const plexGuid = primaryGuid.replace(/^(tmdb|imdb|tvdb):/, '$1://')
-    const metadata = await lookupByGuid(config, log, plexGuid, item.category)
-    if (metadata) {
-      results.set(primaryGuid, metadata)
+    const lookup = await lookupByGuid(config, log, plexGuid, item.category)
+    if (lookup.status === 'found') {
+      results.set(primaryGuid, lookup.metadata)
     }
   }
 
