@@ -136,10 +136,13 @@ describe('TagsField', () => {
     )
 
     expect(
-      await screen.findByRole('button', { name: 'Remove remux' }),
+      await screen.findByRole('button', { name: 'Remove remux', hidden: true }),
     ).toBeInTheDocument()
     expect(onCreate).toHaveBeenCalledWith('remux')
     await user.keyboard('{Escape}')
+    expect(
+      await screen.findByRole('button', { name: 'Remove remux' }),
+    ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onSubmit).toHaveBeenCalledWith(['12'])
   })
@@ -204,7 +207,7 @@ describe('TagsField', () => {
     expect(await screen.findByText('Creating tag...')).toBeInTheDocument()
     resolve({ value: '12', label: 'remux' })
     expect(
-      await screen.findByRole('button', { name: 'Remove remux' }),
+      await screen.findByRole('button', { name: 'Remove remux', hidden: true }),
     ).toBeInTheDocument()
     expect(screen.queryByText('Creating tag...')).not.toBeInTheDocument()
   })
