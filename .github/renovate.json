@@ -39,9 +39,7 @@
   "baseBranchPatterns": [
     "develop"
   ],
-  "constraints": {
-    "npm": "<13"
-  },
+  "useBaseBranchConfig": "merge",
   "timezone": "UTC",
   "schedule": [
     "before 6am on monday",
@@ -96,10 +94,11 @@
       ]
     },
     {
-      "description": "Group Bun runtime image and types together",
+      "description": "Group the Bun image, .bun-version and types into one PR",
       "groupName": "Bun runtime",
       "matchPackageNames": [
         "oven/bun",
+        "bun",
         "bun-types",
         "@types/node"
       ]
@@ -136,6 +135,13 @@
       "minimumReleaseAge": "3 days"
     },
     {
+      "description": "Pin bun-types to an exact version so lock file maintenance can't move the types past the runtime in .bun-version",
+      "matchPackageNames": [
+        "bun-types"
+      ],
+      "rangeStrategy": "pin"
+    },
+    {
       "description": "Use widen strategy for peer dependencies",
       "matchDepTypes": [
         "peerDependencies"
@@ -149,7 +155,6 @@
         "knex",
         "better-sqlite3",
         "pg",
-        "@types/better-sqlite3",
         "@types/pg"
       ]
     },
@@ -285,7 +290,16 @@
         "!@dnd-kit/sortable",
         "!@dnd-kit/utilities",
         "!@tailwindcss/typography",
-        "!jsdom"
+        "!jsdom",
+        "!bun-types",
+        "!husky",
+        "!@commitlint/cli",
+        "!@commitlint/config-conventional",
+        "!openapi-fetch",
+        "!openapi-react-query",
+        "!openapi-types",
+        "!tsc-alias",
+        "!vite-plugin-compression2"
       ]
     },
     {
@@ -321,7 +335,8 @@
       "matchUpdateTypes": [
         "patch",
         "minor",
-        "pinDigest"
+        "pinDigest",
+        "digest"
       ],
       "minimumReleaseAge": "3 days",
       "automerge": true,
@@ -351,13 +366,6 @@
         "openapi-react-query"
       ],
       "allowedVersions": "< 1.0.0"
-    },
-    {
-      "description": "undici override stays on v6 because @scalar/json-magic pins an exact, vulnerable 7.29.1. Lift it once nothing pins a vulnerable undici 7",
-      "matchPackageNames": [
-        "undici"
-      ],
-      "allowedVersions": "< 7.0.0"
     },
     {
       "description": "codegen typescript must satisfy openapi-typescript's ^5.x peer (TS5 JS compiler API; native TS has none until 7.1) - root typescript is unaffected",
@@ -417,7 +425,6 @@
         "knex",
         "better-sqlite3",
         "pg",
-        "@types/better-sqlite3",
         "@types/pg"
       ],
       "matchUpdateTypes": [
@@ -585,6 +592,48 @@
       "minimumReleaseAge": "3 days"
     },
     {
+      "description": "Bun runtime updates share one release age and merge by hand, so the dev dependency rule can't land the types ahead of the runtime",
+      "matchPackageNames": [
+        "oven/bun",
+        "bun",
+        "bun-types"
+      ],
+      "minimumReleaseAge": "3 days",
+      "automerge": false
+    },
+    {
+      "description": "Auto-merge minor and patch tsx updates in dockerfile.node, which has no depType for the dev dependency rule to match",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "tsx"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Auto-merge minor and patch Node.js updates in dockerfile.node",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "node"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "minimumReleaseAge": "3 days"
+    },
+    {
       "description": "Group all other dependencies to reduce PR count",
       "groupName": "All other dependencies",
       "matchDepTypes": [
@@ -611,7 +660,6 @@
         "!knex",
         "!better-sqlite3",
         "!pg",
-        "!@types/better-sqlite3",
         "!@types/pg",
         "!react",
         "!react-dom",
@@ -626,7 +674,13 @@
         "!class-variance-authority",
         "!tw-animate-css",
         "!/^@tanstack//",
-        "!node"
+        "!node",
+        "!@scalar/fastify-api-reference",
+        "!pino",
+        "!pino-pretty",
+        "!rotating-file-stream",
+        "!toad-scheduler",
+        "!croner"
       ]
     },
     {
