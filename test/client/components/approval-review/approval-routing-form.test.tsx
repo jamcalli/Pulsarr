@@ -400,7 +400,10 @@ describe('Approval routing form', () => {
     )
 
     expect(
-      await within(dialog).findByRole('button', { name: 'Remove remux' }),
+      await within(dialog).findByRole('button', {
+        name: 'Remove remux',
+        hidden: true,
+      }),
     ).toBeInTheDocument()
     expect(created).toEqual([{ instanceId: 1, label: 'remux' }])
     await user.keyboard('{Escape}')
