@@ -232,7 +232,7 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
     expect(rows).toHaveLength(0)
   })
 
-  it('queues items polled while Sonarr is down and routes them once it recovers', async () => {
+  it('routes items queued while Sonarr was down once it recovers, except removed ones', async () => {
     const knex = getTestDatabase()
     await seedAll(knex)
     await patchConfigSettings(knex, { _isReady: false })
@@ -293,9 +293,25 @@ describe('watchlist workflow etag fallback', { timeout: 30_000 }, () => {
       ),
     )
     const queue = workflowState(service).deferredRoutingQueue
+    queue?.enqueue({
+      userId: 1,
+      items: [
+        {
+          title: 'Removed Movie',
+          key: 'removed-movie',
+          type: 'movie',
+          guids: ['tmdb:770077'],
+          genres: [],
+          user_id: 1,
+          status: 'pending',
+          created_at: '2026-01-01T00:00:00.000Z',
+          updated_at: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    })
 
     await vi.advanceTimersByTimeAsync(POLL_CYCLE_MS)
-    await vi.waitFor(() => expect(queue?.getQueueSize()).toBe(1), {
+    await vi.waitFor(() => expect(queue?.getQueueSize()).toBe(2), {
       timeout: 10_000,
     })
 

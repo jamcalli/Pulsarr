@@ -14,7 +14,10 @@ import {
   routeMovie,
   routeShow,
 } from '@services/watchlist-workflow/routing/content-router.js'
-import { routeEnrichedItemsForUser } from '@services/watchlist-workflow/routing/item-router.js'
+import {
+  routeEnrichedItemsForUser,
+  routeQueuedItemsForUser,
+} from '@services/watchlist-workflow/routing/item-router.js'
 
 const USER_ID = 7
 const USER = createMockUser(USER_ID, 'Tester')
@@ -247,5 +250,61 @@ describe('routing after the run has ended', () => {
     )
 
     expect(routeMovie).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('routeQueuedItemsForUser', () => {
+  const kept = movieItem('kept', 'Kept')
+  const removed = movieItem('removed', 'Removed')
+
+  function createDeps() {
+    const db = {
+      getUser: vi.fn(async () => USER),
+      getPrimaryUser: vi.fn(async () => PRIMARY_USER),
+      getExclusionMap: vi.fn(async () => new Map()),
+      getBulkWatchlistItems: vi.fn(async () => [kept]),
+    }
+    return { db, deps: createWorkflowDeps({ db }) }
+  }
+
+  beforeEach(() => {
+    vi.mocked(routeMovie).mockReset().mockResolvedValue({ routed: true })
+  })
+
+  it('routes only the items still on the watchlist of that user', async () => {
+    const { db, deps } = createDeps()
+
+    await routeQueuedItemsForUser(USER_ID, [removed, kept], deps)
+
+    expect(db.getBulkWatchlistItems).toHaveBeenCalledExactlyOnceWith(
+      [USER_ID],
+      ['removed', 'kept'],
+    )
+    expect(
+      vi.mocked(routeMovie).mock.calls.map(([params]) => params.tempItem.key),
+    ).toEqual(['kept'])
+  })
+
+  it('throws and routes nothing when the watchlist cannot be read', async () => {
+    const { db, deps } = createDeps()
+    db.getBulkWatchlistItems.mockRejectedValue(new Error('database is locked'))
+
+    await expect(
+      routeQueuedItemsForUser(USER_ID, [kept], deps),
+    ).rejects.toThrow('database is locked')
+    expect(routeMovie).not.toHaveBeenCalled()
+  })
+
+  it('routes nothing when a new run opens during the watchlist read', async () => {
+    const { db, deps } = createDeps()
+    db.getBulkWatchlistItems.mockImplementation(async () => {
+      deps.state.endRun()
+      deps.state.beginRun()
+      return [kept]
+    })
+
+    await routeQueuedItemsForUser(USER_ID, [kept], deps)
+
+    expect(routeMovie).not.toHaveBeenCalled()
   })
 })

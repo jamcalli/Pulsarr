@@ -250,3 +250,30 @@ export async function routeEnrichedItemsForUser(
     )
   }
 }
+
+/** Leaves out items removed from the user's watchlist while queued, and throws when that cannot be checked. */
+export async function routeQueuedItemsForUser(
+  userId: number,
+  items: Item[],
+  deps: ContentRoutingDeps,
+): Promise<void> {
+  const { signal } = deps.state
+  if (signal.aborted || items.length === 0) return
+
+  const rows = await deps.db.getBulkWatchlistItems(
+    [userId],
+    items.map((item) => item.key),
+  )
+  if (signal.aborted) return
+
+  const savedKeys = new Set(rows.map((row) => row.key))
+  const remaining = items.filter((item) => savedKeys.has(item.key))
+  if (remaining.length < items.length) {
+    deps.logger.info(
+      { userId, removedCount: items.length - remaining.length },
+      'Skipping queued items no longer on the watchlist',
+    )
+  }
+
+  await routeEnrichedItemsForUser(userId, remaining, deps)
+}

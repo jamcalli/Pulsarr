@@ -1,7 +1,7 @@
 import { DeferredRoutingQueue } from '@services/deferred-routing-queue.service.js'
 import { RssFeedCacheManager } from '@services/plex-watchlist/cache/rss-feed-cache.js'
 import { updateAutoApprovalUserAttribution } from '../attribution/approval-attributor.js'
-import { routeEnrichedItemsForUser } from '../routing/item-router.js'
+import { routeQueuedItemsForUser } from '../routing/item-router.js'
 import type { WorkflowDeps } from '../types.js'
 
 export async function initializeWorkflow(deps: WorkflowDeps): Promise<void> {
@@ -57,7 +57,7 @@ export async function initializeWorkflow(deps: WorkflowDeps): Promise<void> {
     radarrManager: deps.radarrManager,
     callbacks: {
       routeItemsForUser: (userId, items) =>
-        routeEnrichedItemsForUser(userId, items, deps),
+        routeQueuedItemsForUser(userId, items, deps),
       onDrained: () => {
         void updateAutoApprovalUserAttribution(deps)
         deps.state.scheduleDebouncedStatusSync(deps)
