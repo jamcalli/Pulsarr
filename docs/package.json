@@ -14,10 +14,10 @@
     "@tailwindcss/typography": "^0.5.20",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.0",
-    "fumadocs-core": "17.0.3",
+    "fumadocs-core": "17.0.5",
     "fumadocs-mdx": "16.1.6",
-    "fumadocs-openapi": "13.0.0",
-    "fumadocs-ui": "17.0.3",
+    "fumadocs-openapi": "13.0.2",
+    "fumadocs-ui": "17.0.5",
     "lucide-react": "^1.0.0",
     "next": "16.5.3",
     "react": "^19.3.1",
@@ -28,7 +28,7 @@
     "tw-animate-css": "^1.3.6"
   },
   "devDependencies": {
-    "@fumadocs/cli": "1.10.4",
+    "@fumadocs/cli": "1.11.1",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/mdx": "^2.0.14",
     "@types/node": "^26.6.5",
