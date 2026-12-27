@@ -3,7 +3,7 @@ import {
   INTERNAL_CONFIG_KEYS,
   STORED_CONFIG_KEYS,
 } from '@root/schemas/config/config-defaults.js'
-import { projectRoot } from '@utils/data-dir.js'
+import { resolveDbPath } from '@utils/data-dir.js'
 import type { FastifyInstance } from 'fastify'
 import {
   afterEach,
@@ -61,9 +61,7 @@ describe('config on first boot', { timeout: 30_000 }, () => {
 
     const booted = await boot()
 
-    expect(booted.config.dbPath).toBe(
-      resolve(projectRoot, 'data', 'db', 'pulsarr.db'),
-    )
+    expect(booted.config.dbPath).toBe(resolve(resolveDbPath(), 'pulsarr.db'))
   })
 
   it('creates one row holding every env value as a document', async () => {
