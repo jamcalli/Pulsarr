@@ -404,7 +404,7 @@ Or give the whole connection as `dbConnectionString=postgresql://user:password@h
 
 ## Move from SQLite [#move-from-sqlite]
 
-These steps use Docker and the [`docker-compose.migration.yml`](https://github.com/jamcalli/Pulsarr/blob/master/docker-compose.migration.yml) from the repository. Put it next to your `docker-compose.yml`.
+These steps use Docker and the [`docker-compose.migration.yml`](https://github.com/jamcalli/Pulsarr/blob/master/docker-compose.migration.yml) from the repository. Put it next to your `docker-compose.yml`. Download it again if you have an older copy, because its commands have to match the image.
 
 1. Stop Pulsarr with `docker compose down`.
 2. Bring the SQLite database up to date, with `.env` still set to SQLite:
@@ -430,10 +430,10 @@ These steps use Docker and the [`docker-compose.migration.yml`](https://github.c
 
 6. Start Pulsarr with `docker compose up -d`.
 
-To see progress for each batch, run the copy step with the script's full command and `--verbose`. `--batch-size=N` sets how many rows go per insert. `--help` lists the options.
+To see progress for each batch, run the copy step with its full command and `--verbose`. `--batch-size=N` sets how many rows go per insert. `--help` lists the options.
 
 ```bash
-docker compose -f docker-compose.migration.yml --profile migration run --rm pulsarr-migrate-data bun run --bun migrations/scripts/sqlite-to-postgresql.ts --verbose
+docker compose -f docker-compose.migration.yml --profile migration run --rm pulsarr-migrate-data ./pulsarr sqlite-to-postgres --verbose
 ```
 
 ## Go back to SQLite [#go-back-to-sqlite]
