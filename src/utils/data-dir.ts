@@ -4,17 +4,14 @@ import { fileURLToPath } from 'node:url'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
-export const projectRoot = resolve(__dirname, '..', '..')
+// A compiled executable keeps its modules in a read-only virtual filesystem, so the root is the folder holding the binary
+const isCompiled = /^(\/\$bunfs\/|[A-Za-z]:\\~BUN\\)/.test(__dirname)
 
-/**
- * Resolves the Pulsarr data directory based on platform and environment.
- *
- * Priority:
- * 1. process.env.dataDir (explicit override, backwards compat with installers)
- * 2. Windows: %PROGRAMDATA%\Pulsarr (like Radarr/Sonarr use CommonApplicationData)
- * 3. macOS: ~/.config/Pulsarr
- * 4. Linux/Docker: null (use project-relative paths)
- */
+export const projectRoot = isCompiled
+  ? dirname(process.execPath)
+  : resolve(__dirname, '..', '..')
+
+/** Null means Linux or Docker without a dataDir, where callers use paths under the project root. */
 export function resolveDataDir(): string | null {
   if (process.env.dataDir) {
     return process.env.dataDir
@@ -37,21 +34,11 @@ export function resolveDataDir(): string | null {
   return null
 }
 
-/**
- * Resolves the database directory path.
- * With a data dir: {dataDir}/db
- * Without (Linux/Docker): {projectRoot}/data/db
- */
 export function resolveDbPath(): string {
   const dataDir = resolveDataDir()
   return dataDir ? resolve(dataDir, 'db') : resolve(projectRoot, 'data', 'db')
 }
 
-/**
- * Resolves the log directory path.
- * With a data dir: {dataDir}/logs
- * Without (Linux/Docker): {projectRoot}/data/logs
- */
 export function resolveLogPath(): string {
   const dataDir = resolveDataDir()
   return dataDir
@@ -59,11 +46,6 @@ export function resolveLogPath(): string {
     : resolve(projectRoot, 'data', 'logs')
 }
 
-/**
- * Resolves the .env file path.
- * With a data dir: {dataDir}/.env
- * Without (Linux/Docker): {projectRoot}/.env
- */
 export function resolveEnvPath(): string {
   const dataDir = resolveDataDir()
   return dataDir ? resolve(dataDir, '.env') : resolve(projectRoot, '.env')

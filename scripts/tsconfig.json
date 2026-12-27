@@ -8,5 +8,5 @@
     "types": ["bun-types"]
   },
   "include": ["**/*"],
-  "exclude": ["openapi-codegen/**/*"]
+  "exclude": ["openapi-codegen/**/*", "compiled-entry.ts"]
 }

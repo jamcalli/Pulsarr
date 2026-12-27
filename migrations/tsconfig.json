@@ -7,5 +7,10 @@
     "sourceMap": false,
     "types": ["bun-types"]
   },
-  "include": ["**/*"]
+  "include": [
+    "**/*",
+    "../scripts/compiled-entry.ts",
+    "../src/plugins/custom/database.ts",
+    "../src/plugins/external/env.ts"
+  ]
 }

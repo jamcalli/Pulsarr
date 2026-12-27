@@ -394,7 +394,7 @@ class SQLiteToPostgresMigration {
   }
 }
 
-async function main() {
+export async function main() {
   const args = process.argv.slice(2)
   const verbose = args.includes('--verbose') || args.includes('-v')
   const batchSize = Number.parseInt(
@@ -412,7 +412,9 @@ async function main() {
     console.log(`
 SQLite to PostgreSQL Migration Script
 
-Usage: bun run migrate:sqlite-to-postgres [OPTIONS]
+Usage:
+  ./pulsarr sqlite-to-postgres [OPTIONS]
+  bun run migrate:sqlite-to-postgres [OPTIONS]   (from source)
 
 Options:
   --verbose, -v      Enable verbose output

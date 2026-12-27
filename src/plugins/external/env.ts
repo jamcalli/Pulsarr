@@ -28,7 +28,7 @@ import { PLEX_SESSION_MONITORING_DEFAULTS } from '@root/schemas/session-monitori
 import { QuotaTypeSchema } from '@root/schemas/shared/quota-type.schema.js'
 import type { Config, RawConfig } from '@root/types/config.types.js'
 import { parseAllowedHosts } from '@utils/allowed-hosts.js'
-import { resolveDataDir } from '@utils/data-dir.js'
+import { resolveDbPath, resolveEnvPath } from '@utils/data-dir.js'
 import { parseTrustedProxies } from '@utils/ip.js'
 import { parseJsonOr } from '@utils/json.js'
 import { parseAllowedOrigins } from '@utils/request-origin.js'
@@ -36,8 +36,6 @@ import type { FastifyInstance } from 'fastify'
 import fp from 'fastify-plugin'
 
 const generateSecret = () => crypto.randomBytes(32).toString('hex')
-
-const dataDir = resolveDataDir()
 
 const schema = {
   type: 'object',
@@ -66,9 +64,7 @@ const schema = {
     },
     dbPath: {
       type: 'string',
-      default: dataDir
-        ? resolve(dataDir, 'db', 'pulsarr.db')
-        : './data/db/pulsarr.db',
+      default: resolve(resolveDbPath(), 'pulsarr.db'),
     },
     dbHost: {
       type: 'string',
@@ -492,7 +488,7 @@ export default fp(
       confKey: 'config',
       schema,
       dotenv: {
-        path: dataDir ? resolve(dataDir, '.env') : './.env',
+        path: resolveEnvPath(),
       },
       data: process.env,
     })
