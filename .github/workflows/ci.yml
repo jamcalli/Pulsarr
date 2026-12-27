@@ -51,6 +51,23 @@ jobs:
         env:
           dataDir: ${{ runner.temp }}/pulsarr
         run: ./dist/pulsarr migrate
+      - name: Start Compiled Binary
+        env:
+          dataDir: ${{ runner.temp }}/pulsarr
+        run: |
+          ./dist/pulsarr > "$RUNNER_TEMP/pulsarr.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 60); do
+            if curl -fs http://127.0.0.1:3003/health; then
+              curl -fsSL -o /dev/null -H 'Accept: text/html' http://127.0.0.1:3003/login
+              kill "$pid"
+              exit 0
+            fi
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/pulsarr.log"
+          exit 1
 
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})

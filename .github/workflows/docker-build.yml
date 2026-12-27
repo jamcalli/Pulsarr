@@ -374,6 +374,10 @@ jobs:
             fi
             for digest in "${digests[@]}"; do
               trivy image --format cyclonedx --output sbom.cdx.json "lakker/pulsarr@${digest}"
+              if ! jq -e 'any(.components[]; (.purl // "") | startswith("pkg:npm/fastify@"))' sbom.cdx.json > /dev/null; then
+                echo "The SBOM for ${digest} does not list the npm packages"
+                exit 1
+              fi
               cosign attest --type cyclonedx --predicate sbom.cdx.json "lakker/pulsarr@${digest}"
               cosign attest --type cyclonedx --predicate sbom.cdx.json "ghcr.io/jamcalli/pulsarr@${digest}"
             done
