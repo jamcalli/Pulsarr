@@ -58,8 +58,8 @@ jobs:
           ./dist/pulsarr > "$RUNNER_TEMP/pulsarr.log" 2>&1 &
           pid=$!
           for _ in $(seq 60); do
-            if curl -fs http://127.0.0.1:3003/health; then
-              curl -fsSL -o /dev/null -H 'Accept: text/html' http://127.0.0.1:3003/login
+            if curl -fs --max-time 5 http://127.0.0.1:3003/health; then
+              curl -fsSL --max-time 5 -o /dev/null -H 'Accept: text/html' http://127.0.0.1:3003/login
               kill "$pid"
               exit 0
             fi
