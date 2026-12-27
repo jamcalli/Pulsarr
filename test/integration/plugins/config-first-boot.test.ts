@@ -1,9 +1,19 @@
+import { resolve } from 'node:path'
 import {
   INTERNAL_CONFIG_KEYS,
   STORED_CONFIG_KEYS,
 } from '@root/schemas/config/config-defaults.js'
+import { projectRoot } from '@utils/data-dir.js'
 import type { FastifyInstance } from 'fastify'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { build } from '../../helpers/app.js'
 import { readConfigSettings } from '../../helpers/config-settings.js'
 import {
@@ -36,6 +46,7 @@ describe('config on first boot', { timeout: 30_000 }, () => {
   afterEach(async () => {
     await app?.close()
     app = undefined
+    vi.unstubAllEnvs()
   })
 
   async function boot(): Promise<FastifyInstance> {
@@ -43,6 +54,17 @@ describe('config on first boot', { timeout: 30_000 }, () => {
     await app.ready()
     return app
   }
+
+  it('defaults the database to the folder migrations use, not the working directory', async () => {
+    vi.stubEnv('dbPath', undefined)
+    vi.stubEnv('dataDir', undefined)
+
+    const booted = await boot()
+
+    expect(booted.config.dbPath).toBe(
+      resolve(projectRoot, 'data', 'db', 'pulsarr.db'),
+    )
+  })
 
   it('creates one row holding every env value as a document', async () => {
     const booted = await boot()
