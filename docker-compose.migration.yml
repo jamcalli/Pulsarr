@@ -9,7 +9,7 @@ services:
       - .env
     profiles:
       - migration
-    command: bun run migrate
+    command: ./pulsarr migrate
 
   # Step 2: Setup PostgreSQL schema
   pulsarr-migrate-postgres-setup:
@@ -21,7 +21,7 @@ services:
       - .env
     profiles:
       - migration
-    command: bun run migrate:postgres-setup
+    command: ./pulsarr migrate
 
   # Step 3: Migrate data from SQLite to PostgreSQL
   pulsarr-migrate-data:
@@ -35,4 +35,4 @@ services:
       - migration
     stdin_open: true
     tty: true
-    command: bun run migrate:sqlite-to-postgres
+    command: ./pulsarr sqlite-to-postgres
