@@ -45,6 +45,12 @@ jobs:
           }
       - name: Build
         run: bun run build
+      - name: Build Compiled Binary
+        run: bun run build:binary
+      - name: Run Migrations From Compiled Binary
+        env:
+          dataDir: ${{ runner.temp }}/pulsarr
+        run: ./dist/pulsarr migrate
 
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
