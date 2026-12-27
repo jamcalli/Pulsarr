@@ -12,6 +12,7 @@
     "clean:server": "rimraf dist",
     "build": "bun run clean:server && bun run build:server && bun run clean:client && bun run --bun vite build",
     "build:server": "tsc && tsc-alias",
+    "build:binary": "bun run clean:client && bun run --bun vite build && bun build --compile --aot --aot-threads=1 --root . scripts/compiled-entry.ts './src/plugins/**/*.ts' './src/routes/**/*.ts' './migrations/migrations/*.ts' --asset ./package.json --asset ./dist/client --asset ./dist/vite.config.json -e vite --outfile dist/pulsarr",
     "dev:server": "bun run --bun --watch src/server.ts",
     "dev": "bun run --bun src/server.ts --dev",
     "dev:mocks": "bun run --bun scripts/mocks/dev-with-mocks.ts",
