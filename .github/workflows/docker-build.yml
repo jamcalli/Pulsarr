@@ -108,6 +108,28 @@ jobs:
           cache-from: type=gha,scope=bun-${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=bun-${{ env.PLATFORM_PAIR }}
 
+      - name: Start image
+        env:
+          IMAGE: lakker/pulsarr@${{ steps.build.outputs.digest }}
+        run: |
+          docker run -d --name pulsarr -p 3003:3003 "$IMAGE"
+          ./scripts/check-startup.sh || { docker logs pulsarr; exit 1; }
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+
+      - name: Check the image package list
+        env:
+          IMAGE: lakker/pulsarr@${{ steps.build.outputs.digest }}
+        run: |
+          trivy image --format cyclonedx --output sbom.cdx.json "$IMAGE"
+          if ! jq -e 'any(.components[]; (.purl // "") | startswith("pkg:npm/fastify@"))' sbom.cdx.json > /dev/null; then
+            echo "Trivy found no npm packages in $IMAGE"
+            exit 1
+          fi
+
       - name: Export digest
         run: |
           mkdir -p /tmp/digests
@@ -374,10 +396,6 @@ jobs:
             fi
             for digest in "${digests[@]}"; do
               trivy image --format cyclonedx --output sbom.cdx.json "lakker/pulsarr@${digest}"
-              if ! jq -e 'any(.components[]; (.purl // "") | startswith("pkg:npm/fastify@"))' sbom.cdx.json > /dev/null; then
-                echo "The SBOM for ${digest} does not list the npm packages"
-                exit 1
-              fi
               cosign attest --type cyclonedx --predicate sbom.cdx.json "lakker/pulsarr@${digest}"
               cosign attest --type cyclonedx --predicate sbom.cdx.json "ghcr.io/jamcalli/pulsarr@${digest}"
             done

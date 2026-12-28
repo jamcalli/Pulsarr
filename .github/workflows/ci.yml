@@ -45,29 +45,28 @@ jobs:
           }
       - name: Build
         run: bun run build
-      - name: Build Compiled Binary
-        run: bun run build:binary
-      - name: Run Migrations From Compiled Binary
-        env:
-          dataDir: ${{ runner.temp }}/pulsarr
-        run: ./dist/pulsarr migrate
-      - name: Start Compiled Binary
-        env:
-          dataDir: ${{ runner.temp }}/pulsarr
+
+  image:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build -t pulsarr .
+      - name: Start image
         run: |
-          ./dist/pulsarr > "$RUNNER_TEMP/pulsarr.log" 2>&1 &
-          pid=$!
-          for _ in $(seq 60); do
-            if curl -fs --max-time 5 http://127.0.0.1:3003/health; then
-              curl -fsSL --max-time 5 -o /dev/null -H 'Accept: text/html' http://127.0.0.1:3003/login
-              kill "$pid"
-              exit 0
-            fi
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 1
-          done
-          cat "$RUNNER_TEMP/pulsarr.log"
-          exit 1
+          docker run -d --name pulsarr -p 3003:3003 pulsarr
+          ./scripts/check-startup.sh || { docker logs pulsarr; exit 1; }
 
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -100,7 +99,7 @@ jobs:
 
   # Rulesets require a check named "build", so this job gates on every other job
   build:
-    needs: [checks, test]
+    needs: [checks, image, test]
     if: always()
     runs-on: ubuntu-latest
     steps:
