@@ -27,17 +27,14 @@ describe('postgres-config', () => {
       )
       await configFn(mockLogger)
 
-      // Verify all type parsers were set
       expect(mockSetTypeParser).toHaveBeenCalledTimes(7)
 
-      // Verify date/timestamp types
       expect(mockSetTypeParser).toHaveBeenCalledWith(1082, expect.any(Function)) // date
       expect(mockSetTypeParser).toHaveBeenCalledWith(1114, expect.any(Function)) // timestamp without timezone
       expect(mockSetTypeParser).toHaveBeenCalledWith(1184, expect.any(Function)) // timestamp with timezone
       expect(mockSetTypeParser).toHaveBeenCalledWith(1083, expect.any(Function)) // time without timezone
       expect(mockSetTypeParser).toHaveBeenCalledWith(1266, expect.any(Function)) // time with timezone
 
-      // Verify JSON types
       expect(mockSetTypeParser).toHaveBeenCalledWith(114, expect.any(Function)) // json
       expect(mockSetTypeParser).toHaveBeenCalledWith(3802, expect.any(Function)) // jsonb
 
@@ -63,7 +60,6 @@ describe('postgres-config', () => {
       )
       await configFn(mockLogger)
 
-      // Get the parser function for date type (1082)
       const dateParserCall = mockSetTypeParser.mock.calls.find(
         (call) => call[0] === 1082,
       )
@@ -72,9 +68,31 @@ describe('postgres-config', () => {
       const parserFn = dateParserCall?.[1]
       expect(parserFn).toBeTypeOf('function')
 
-      // Test that it returns the string unchanged
       const testDate = '2024-01-15'
       expect(parserFn(testDate)).toBe(testDate)
+    })
+
+    it.each([
+      ['2026-02-02 16:00:00-08', '2026-02-03T00:00:00.000Z'],
+      ['2026-02-02 16:00:00.123456+05:30', '2026-02-02T10:30:00.123Z'],
+      ['2026-02-02 16:00:00+00', '2026-02-02T16:00:00.000Z'],
+      ['infinity', 'infinity'],
+      ['0044-03-15 00:00:00+00 BC', '0044-03-15 00:00:00+00 BC'],
+    ])('should read the timestamptz %s as %s', async (raw, expected) => {
+      const mockSetTypeParser = vi.fn()
+      vi.doMock('pg', () => ({
+        default: { types: { setTypeParser: mockSetTypeParser } },
+      }))
+
+      const { configurePgTypes: configFn } = await import(
+        '../../../src/utils/postgres-config.js'
+      )
+      await configFn(mockLogger)
+
+      const parserFn = mockSetTypeParser.mock.calls.find(
+        (call) => call[0] === 1184,
+      )?.[1]
+      expect(parserFn(raw)).toBe(expected)
     })
 
     it('should return strings unchanged for JSON parsers', async () => {
@@ -94,7 +112,6 @@ describe('postgres-config', () => {
       )
       await configFn(mockLogger)
 
-      // Get the parser function for json type (114)
       const jsonParserCall = mockSetTypeParser.mock.calls.find(
         (call) => call[0] === 114,
       )
@@ -103,7 +120,6 @@ describe('postgres-config', () => {
       const parserFn = jsonParserCall?.[1]
       expect(parserFn).toBeTypeOf('function')
 
-      // Test that it returns the string unchanged
       const testJson = '{"key":"value"}'
       expect(parserFn(testJson)).toBe(testJson)
     })
@@ -124,11 +140,9 @@ describe('postgres-config', () => {
         '../../../src/utils/postgres-config.js'
       )
 
-      // Call twice
       await configFn(mockLogger)
       await configFn(mockLogger)
 
-      // Should only be called once (7 parsers)
       expect(mockSetTypeParser).toHaveBeenCalledTimes(7)
       expect(mockLogger.debug).toHaveBeenCalledTimes(1)
     })

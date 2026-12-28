@@ -218,12 +218,13 @@ function exclusionItemsUnion(db: DatabaseService): Knex.QueryBuilder {
   // Postgres rejects UNION branches whose types differ (json vs jsonb, enum, bare NULL), so every column is cast
   const cast = (
     column: string | null,
-    type: 'TEXT' | 'INTEGER',
+    type: 'TEXT' | 'INTEGER' | 'TIMESTAMPTZ',
     alias: string,
   ) =>
     column === null
       ? knex.raw(`CAST(NULL AS ${type}) AS ??`, [alias])
       : knex.raw(`CAST(?? AS ${type}) AS ??`, [column, alias])
+  const timestampType = db.isPostgres ? 'TIMESTAMPTZ' : 'TEXT'
   const joinGlobal = (keyColumn: string) =>
     function (this: Knex.JoinClause) {
       this.on('glob.key', '=', keyColumn).andOnVal(
@@ -251,9 +252,9 @@ function exclusionItemsUnion(db: DatabaseService): Knex.QueryBuilder {
       cast('wi.status', 'TEXT', 'status'),
       cast('wi.added', 'TEXT', 'added'),
       cast('own.id', 'INTEGER', 'own_id'),
-      cast('own.excluded_at', 'TEXT', 'own_excluded_at'),
+      cast('own.excluded_at', timestampType, 'own_excluded_at'),
       cast('glob.id', 'INTEGER', 'global_id'),
-      cast('glob.excluded_at', 'TEXT', 'global_excluded_at'),
+      cast('glob.excluded_at', timestampType, 'global_excluded_at'),
     )
 
   const orphanOwn = knex('watchlist_exclusions as own')
@@ -278,9 +279,9 @@ function exclusionItemsUnion(db: DatabaseService): Knex.QueryBuilder {
       cast(null, 'TEXT', 'status'),
       cast(null, 'TEXT', 'added'),
       cast('own.id', 'INTEGER', 'own_id'),
-      cast('own.excluded_at', 'TEXT', 'own_excluded_at'),
+      cast('own.excluded_at', timestampType, 'own_excluded_at'),
       cast('glob.id', 'INTEGER', 'global_id'),
-      cast('glob.excluded_at', 'TEXT', 'global_excluded_at'),
+      cast('glob.excluded_at', timestampType, 'global_excluded_at'),
     )
 
   const orphanGlobal = knex('watchlist_exclusions as glob')
@@ -309,9 +310,9 @@ function exclusionItemsUnion(db: DatabaseService): Knex.QueryBuilder {
       cast(null, 'TEXT', 'status'),
       cast(null, 'TEXT', 'added'),
       cast(null, 'INTEGER', 'own_id'),
-      cast(null, 'TEXT', 'own_excluded_at'),
+      cast(null, timestampType, 'own_excluded_at'),
       cast('glob.id', 'INTEGER', 'global_id'),
-      cast('glob.excluded_at', 'TEXT', 'global_excluded_at'),
+      cast('glob.excluded_at', timestampType, 'global_excluded_at'),
     )
 
   return knex.from(watchlisted.unionAll([orphanOwn, orphanGlobal]).as('items'))
@@ -339,7 +340,6 @@ function groupedExclusionItems(
       knex.raw('MAX(items.global_excluded_at) AS global_excluded_at'),
       knex.raw('COUNT(items.status) AS watchlister_count'),
       knex.raw('COUNT(items.own_id) AS excluded_count'),
-      // Text timestamps share one format per driver, so MAX and < order them on both
       knex.raw(`CASE
         WHEN MAX(items.global_excluded_at) IS NULL THEN MAX(items.own_excluded_at)
         WHEN MAX(items.own_excluded_at) IS NULL
