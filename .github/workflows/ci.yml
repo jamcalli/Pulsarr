@@ -57,6 +57,18 @@ jobs:
             runner: ubuntu-latest
           - arch: arm64
             runner: ubuntu-24.04-arm
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_DB: pulsarr
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -65,8 +77,26 @@ jobs:
         run: docker build -t pulsarr .
       - name: Start image
         run: |
-          docker run -d --name pulsarr -p 3003:3003 pulsarr
+          docker run -d --name pulsarr -p 3003:3003 -v pulsarr:/app/data pulsarr
           ./scripts/check-startup.sh || { docker logs pulsarr; exit 1; }
+      - name: Move from SQLite to Postgres
+        run: |
+          curl -fsS --json '{"email":"ci@example.com","username":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/create-admin
+          docker stop pulsarr
+          postgres=(
+            --network host
+            -e dbType=postgres
+            -e dbHost=127.0.0.1
+            -e dbName=pulsarr
+            -e dbUser=postgres
+            -e dbPassword=postgres
+          )
+          docker run --rm "${postgres[@]}" pulsarr ./pulsarr migrate
+          echo y | docker run --rm -i -v pulsarr:/app/data "${postgres[@]}" pulsarr ./pulsarr sqlite-to-postgres
+          # No data volume, so this login fails unless the server really reads Postgres
+          docker run -d --name pulsarr-postgres "${postgres[@]}" pulsarr
+          ./scripts/check-startup.sh || { docker logs pulsarr-postgres; exit 1; }
+          curl -fsS --json '{"login":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/login
 
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -97,9 +127,37 @@ jobs:
       - name: Run Tests
         run: bun run test:run --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: ".bun-version"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Run Integration Tests on Postgres
+        env:
+          TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        run: bun run test:run --project server test/integration/{plugins,routes,services,seeds}
+
   # Rulesets require a check named "build", so this job gates on every other job
   build:
-    needs: [checks, image, test]
+    needs: [checks, image, postgres, test]
     if: always()
     runs-on: ubuntu-latest
     steps:
