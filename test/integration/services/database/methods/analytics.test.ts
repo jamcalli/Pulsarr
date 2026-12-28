@@ -22,15 +22,17 @@ const insertItem = async (
 ) => {
   const knex = getTestDatabase()
   itemCounter++
-  const [id] = await knex('watchlist_items').insert({
-    user_id: 1,
-    title: `Item ${itemCounter}`,
-    key: `analytics-item-${itemCounter}`,
-    type,
-    guids: JSON.stringify([`tmdb:${900000 + itemCounter}`]),
-    genres: JSON.stringify([]),
-    status,
-  })
+  const [{ id }] = await knex('watchlist_items')
+    .insert({
+      user_id: 1,
+      title: `Item ${itemCounter}`,
+      key: `analytics-item-${itemCounter}`,
+      type,
+      guids: JSON.stringify([`tmdb:${900000 + itemCounter}`]),
+      genres: JSON.stringify([]),
+      status,
+    })
+    .returning('id')
   const rows = Object.entries(history).map(([historyStatus, timestamp]) => ({
     watchlist_item_id: id,
     status: historyStatus,

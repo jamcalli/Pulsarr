@@ -6,7 +6,11 @@ import {
 import type { FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { build } from '../../helpers/app.js'
-import { getTestDatabase, resetDatabase } from '../../helpers/database.js'
+import {
+  getTestDatabase,
+  isPostgresTest,
+  resetDatabase,
+} from '../../helpers/database.js'
 import { SEED_WATCHLIST_ITEMS, seedAll } from '../../helpers/seeds/index.js'
 
 const ALL_SEASON_MONITORING = [
@@ -289,17 +293,20 @@ describe('arr add options on write and read paths', () => {
   })
 
   describe('radarr instances', () => {
-    it('reads a stored lowercase minimum availability in canonical form', async () => {
-      await getTestDatabase()('radarr_instances')
-        .where({ id: 1 })
-        .update({ minimum_availability: 'incinemas' })
-      const res = await app.inject({
-        method: 'GET',
-        url: '/v1/radarr/instances',
-      })
-      expect(res.statusCode).toBe(200)
-      expect(res.json()[0].minimumAvailability).toBe('inCinemas')
-    })
+    it.skipIf(isPostgresTest())(
+      'reads a stored lowercase minimum availability in canonical form',
+      async () => {
+        await getTestDatabase()('radarr_instances')
+          .where({ id: 1 })
+          .update({ minimum_availability: 'incinemas' })
+        const res = await app.inject({
+          method: 'GET',
+          url: '/v1/radarr/instances',
+        })
+        expect(res.statusCode).toBe(200)
+        expect(res.json()[0].minimumAvailability).toBe('inCinemas')
+      },
+    )
 
     it('rejects an invalid minimum availability or monitor', async () => {
       for (const payload of [

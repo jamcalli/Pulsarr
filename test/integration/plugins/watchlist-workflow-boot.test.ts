@@ -309,11 +309,11 @@ describe('watchlist workflow rss mode', { timeout: 30_000 }, () => {
         })
         expect(rows).toHaveLength(1)
         expect(rows[0].user_id).toBe(1)
+        expect(routeContent).toHaveBeenCalledTimes(1)
       },
       { timeout: 10_000 },
     )
 
-    expect(routeContent).toHaveBeenCalledTimes(1)
     expect(routeContent).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Rss Movie', type: 'movie' }),
       'rss-movie-key',

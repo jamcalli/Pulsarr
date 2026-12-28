@@ -8,7 +8,7 @@ import { seedUsers } from '../../../../helpers/seeds/users.js'
 import { seedWatchlist } from '../../../../helpers/seeds/watchlist.js'
 
 const MOVIE_KEY = '5d77683585719b001f3a3946'
-const JUNCTION_TIMESTAMP = '2020-01-01 00:00:00'
+const JUNCTION_TIMESTAMP = '2020-01-01T00:00:00.000Z'
 
 const itemFor = (key: string) =>
   getTestDatabase()('watchlist_items').where({ user_id: 1, key }).first()

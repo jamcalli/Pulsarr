@@ -1,4 +1,5 @@
 import type { Knex } from 'knex'
+import { setLastId } from '../database.js'
 
 export const SEED_CONFIG_SETTINGS = {
   port: 3004,
@@ -118,8 +119,5 @@ export async function seedConfig(knex: Knex): Promise<void> {
   await knex('configs').insert(SEED_CONFIGS)
 
   const maxId = Math.max(...SEED_CONFIGS.map((c) => c.id))
-  await knex.raw(
-    `INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('configs', ?)`,
-    [maxId],
-  )
+  await setLastId(knex, 'configs', maxId)
 }
