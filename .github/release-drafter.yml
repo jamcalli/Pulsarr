@@ -99,12 +99,6 @@ template: |
   docker pull ghcr.io/jamcalli/pulsarr:$RESOLVED_VERSION
   ```
 
-  **Synology NAS / Legacy Systems** (Linux kernel < 4.11):
-  ```
-  docker pull lakker/pulsarr:$RESOLVED_VERSION-node
-  docker pull ghcr.io/jamcalli/pulsarr:$RESOLVED_VERSION-node
-  ```
-
   ## Contributors
 
   $CONTRIBUTORS
