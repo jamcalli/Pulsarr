@@ -5,37 +5,6 @@
     "security:openssf-scorecard",
     "customManagers:biomeVersions"
   ],
-  "dockerfile": {
-    "managerFilePatterns": [
-      "/^dockerfile\\.node$/"
-    ]
-  },
-  "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Update better-sqlite3 version in dockerfile.node",
-      "managerFilePatterns": [
-        "/^dockerfile\\.node$/"
-      ],
-      "matchStrings": [
-        "better-sqlite3-bun\"\\|\"(?<currentValue>[\\d.]+)\"\\|"
-      ],
-      "depNameTemplate": "better-sqlite3",
-      "datasourceTemplate": "npm"
-    },
-    {
-      "customType": "regex",
-      "description": "Update tsx version in dockerfile.node",
-      "managerFilePatterns": [
-        "/^dockerfile\\.node$/"
-      ],
-      "matchStrings": [
-        "\"tsx\":\\s*\"\\^?(?<currentValue>[\\d.]+)\""
-      ],
-      "depNameTemplate": "tsx",
-      "datasourceTemplate": "npm"
-    }
-  ],
   "baseBranchPatterns": [
     "develop"
   ],
@@ -153,7 +122,6 @@
       "groupName": "Database",
       "matchPackageNames": [
         "knex",
-        "better-sqlite3",
         "pg",
         "@types/pg"
       ]
@@ -423,7 +391,6 @@
       "groupName": "Database",
       "matchPackageNames": [
         "knex",
-        "better-sqlite3",
         "pg",
         "@types/pg"
       ],
@@ -602,38 +569,6 @@
       "automerge": false
     },
     {
-      "description": "Auto-merge minor and patch tsx updates in dockerfile.node, which has no depType for the dev dependency rule to match",
-      "matchManagers": [
-        "custom.regex"
-      ],
-      "matchPackageNames": [
-        "tsx"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "automerge": true,
-      "automergeType": "pr",
-      "minimumReleaseAge": "3 days"
-    },
-    {
-      "description": "Auto-merge minor and patch Node.js updates in dockerfile.node",
-      "matchManagers": [
-        "dockerfile"
-      ],
-      "matchPackageNames": [
-        "node"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "automerge": true,
-      "automergeType": "pr",
-      "minimumReleaseAge": "3 days"
-    },
-    {
       "description": "Group all other dependencies to reduce PR count",
       "groupName": "All other dependencies",
       "matchDepTypes": [
@@ -655,10 +590,8 @@
         "!@fastify/vite",
         "!typescript",
         "!tsc-alias",
-        "!tsx",
         "!@biomejs/biome",
         "!knex",
-        "!better-sqlite3",
         "!pg",
         "!@types/pg",
         "!react",
@@ -674,7 +607,6 @@
         "!class-variance-authority",
         "!tw-animate-css",
         "!/^@tanstack//",
-        "!node",
         "!@scalar/fastify-api-reference",
         "!pino",
         "!pino-pretty",

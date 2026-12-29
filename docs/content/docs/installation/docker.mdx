@@ -65,7 +65,8 @@ docker run -d \
 - `latest` is the newest release.
 - `beta` is the newest pre-release.
 - `1.0.0` pins an exact version, and `1.0` follows the newest patch of that minor version.
-- `node`, `beta-node`, `1.0.0-node` and `1.0-node` are the same tags for the Node.js image. It exists for hosts where the default image once failed to start, such as some Synology NAS models. That is fixed, so use the default image. The `node` tags will point at it in a future release.
+- `node`, `beta-node`, `1.3.0-node` and `1.3-node` are the same image as the tags without `node`. Up to `1.2.0` they were a separate Node.js image. They still get every release, but use the tags without `node` for new setups.
+- From `1.3.0`, x64 images need a processor with SSE4.2 (most made since 2011). On older ones, stay on `1.2.0-node`, which gets no more updates.
 - Every tag is on both `lakker/pulsarr` and `ghcr.io/jamcalli/pulsarr` with the same digest, so you can swap the image name and keep the tag.
 
 ## File ownership
