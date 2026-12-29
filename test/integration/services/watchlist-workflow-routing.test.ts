@@ -194,6 +194,8 @@ describe('routeMovie with an approval record as the truth', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -510,6 +512,8 @@ describe('routeShow with an approval record as the truth', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -694,6 +698,8 @@ describe.each(churnCases)(
 
     afterAll(async () => {
       await fastify.close()
+      // A leftover ready config would start a background sync in the next build
+      await resetDatabase()
     })
 
     beforeEach(async () => {

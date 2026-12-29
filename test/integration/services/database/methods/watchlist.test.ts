@@ -30,6 +30,8 @@ describe('updateWatchlistItem', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -121,6 +123,8 @@ describe('getWatchlistItemsByGuid', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -182,6 +186,8 @@ describe('getWatchlistItemsWithUsersByGuids', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -244,6 +250,8 @@ describe('createWatchlistItems', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -297,6 +305,8 @@ describe('syncGenresFromItems', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
