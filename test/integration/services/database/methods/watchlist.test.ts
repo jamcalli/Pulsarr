@@ -8,7 +8,7 @@ import { seedUsers } from '../../../../helpers/seeds/users.js'
 import { seedWatchlist } from '../../../../helpers/seeds/watchlist.js'
 
 const MOVIE_KEY = '5d77683585719b001f3a3946'
-const JUNCTION_TIMESTAMP = '2020-01-01 00:00:00'
+const JUNCTION_TIMESTAMP = '2020-01-01T00:00:00.000Z'
 
 const itemFor = (key: string) =>
   getTestDatabase()('watchlist_items').where({ user_id: 1, key }).first()
@@ -30,6 +30,8 @@ describe('updateWatchlistItem', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -121,6 +123,8 @@ describe('getWatchlistItemsByGuid', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -182,6 +186,8 @@ describe('getWatchlistItemsWithUsersByGuids', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -244,6 +250,8 @@ describe('createWatchlistItems', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -297,6 +305,8 @@ describe('syncGenresFromItems', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {

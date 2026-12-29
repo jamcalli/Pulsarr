@@ -528,9 +528,7 @@ describe('watchlist exclusion database methods', () => {
         errors: ['Exclusion 9999 not found'],
         total: 3,
       })
-      expect(
-        await getTestDatabase()('watchlist_exclusions').count('* as count'),
-      ).toEqual([{ count: 0 }])
+      expect(await getTestDatabase()('watchlist_exclusions')).toEqual([])
     })
   })
 

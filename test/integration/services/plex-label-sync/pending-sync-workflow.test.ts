@@ -18,7 +18,11 @@ import {
   vi,
 } from 'vitest'
 import { build } from '../../../helpers/app.js'
-import { getTestDatabase, resetDatabase } from '../../../helpers/database.js'
+import {
+  getTestDatabase,
+  resetDatabase,
+  withoutForeignKeys,
+} from '../../../helpers/database.js'
 import { SEED_USERS, seedAll } from '../../../helpers/seeds/index.js'
 
 describe('Pending Sync → Workflow Integration', () => {
@@ -397,10 +401,9 @@ describe('Pending Sync → Workflow Integration', () => {
       })
 
       // Delete the user to create orphaned watchlist item
-      // Temporarily disable foreign key checks to delete user
-      await knex.raw('PRAGMA foreign_keys = OFF')
-      await knex('users').where('id', SEED_USERS[0].id).delete()
-      await knex.raw('PRAGMA foreign_keys = ON')
+      await withoutForeignKeys(knex, async (db) => {
+        await db('users').where('id', SEED_USERS[0].id).delete()
+      })
 
       // Process pending syncs
       await processPendingLabelSyncs({

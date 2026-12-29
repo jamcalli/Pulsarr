@@ -2,7 +2,11 @@ import type { RollingMonitoredShow } from '@root/types/plex-session.types.js'
 import type { FastifyInstance } from 'fastify'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { build } from '../../../../helpers/app.js'
-import { getTestDatabase, resetDatabase } from '../../../../helpers/database.js'
+import {
+  getTestDatabase,
+  resetDatabase,
+  setLastId,
+} from '../../../../helpers/database.js'
 import { insertRollingShow } from '../../../../helpers/rolling-shows.js'
 import { seedAll } from '../../../../helpers/seeds/index.js'
 
@@ -25,9 +29,7 @@ async function addSecondSonarrInstance() {
     name: 'Sonarr 4K',
     base_url: 'http://sonarr-4k:8989',
   })
-  await db('sqlite_sequence')
-    .where({ name: 'sonarr_instances' })
-    .update({ seq: 2 })
+  await setLastId(db, 'sonarr_instances', 2)
 }
 
 describe('session database methods', () => {

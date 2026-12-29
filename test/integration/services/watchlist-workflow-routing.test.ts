@@ -194,6 +194,8 @@ describe('routeMovie with an approval record as the truth', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -510,6 +512,8 @@ describe('routeShow with an approval record as the truth', () => {
 
   afterAll(async () => {
     await fastify.close()
+    // A leftover ready config would start a background sync in the next build
+    await resetDatabase()
   })
 
   beforeEach(async () => {
@@ -569,7 +573,7 @@ describe('routeShow with an approval record as the truth', () => {
   })
 })
 
-const OLD_TIMESTAMP = '2020-01-01 00:00:00'
+const OLD_TIMESTAMP = '2020-01-01T00:00:00.000Z'
 
 const churnCases = [
   {
@@ -651,17 +655,19 @@ describe.each(churnCases)(
     }
 
     const seedItem = async (status: 'pending' | 'requested') => {
-      const [id] = await getTestDatabase()('watchlist_items').insert({
-        user_id: 1,
-        key,
-        title: `Churn ${type}`,
-        type,
-        guids: JSON.stringify(guids),
-        genres: JSON.stringify([]),
-        status,
-        created_at: OLD_TIMESTAMP,
-        updated_at: OLD_TIMESTAMP,
-      })
+      const [{ id }] = await getTestDatabase()('watchlist_items')
+        .insert({
+          user_id: 1,
+          key,
+          title: `Churn ${type}`,
+          type,
+          guids: JSON.stringify(guids),
+          genres: JSON.stringify([]),
+          status,
+          created_at: OLD_TIMESTAMP,
+          updated_at: OLD_TIMESTAMP,
+        })
+        .returning('id')
       await getTestDatabase()(junctionTable).insert({
         watchlist_id: id,
         [instanceColumn]: 1,
@@ -692,6 +698,8 @@ describe.each(churnCases)(
 
     afterAll(async () => {
       await fastify.close()
+      // A leftover ready config would start a background sync in the next build
+      await resetDatabase()
     })
 
     beforeEach(async () => {

@@ -1,4 +1,5 @@
 import type { Knex } from 'knex'
+import { setLastId } from '../database.js'
 
 /**
  * Seed data for watchlist_items table
@@ -188,12 +189,8 @@ export async function seedWatchlist(knex: Knex): Promise<void> {
     SEED_WATCHLIST_ITEMS.map((item) => ({ ...item, created_at: item.added })),
   )
 
-  // Update sqlite_sequence to ensure future auto-increments start after our seed data
   if (SEED_WATCHLIST_ITEMS.length > 0) {
     const maxId = Math.max(...SEED_WATCHLIST_ITEMS.map((item) => item.id))
-    await knex.raw(
-      `INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('watchlist_items', ?)`,
-      [maxId],
-    )
+    await setLastId(knex, 'watchlist_items', maxId)
   }
 }

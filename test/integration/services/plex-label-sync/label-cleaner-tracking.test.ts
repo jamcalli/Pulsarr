@@ -22,7 +22,11 @@ import {
   vi,
 } from 'vitest'
 import { build } from '../../../helpers/app.js'
-import { getTestDatabase, resetDatabase } from '../../../helpers/database.js'
+import {
+  getTestDatabase,
+  resetDatabase,
+  withoutForeignKeys,
+} from '../../../helpers/database.js'
 import { SEED_USERS, seedAll } from '../../../helpers/seeds/index.js'
 
 describe('Label Cleaner → Tracking Cleanup Integration', () => {
@@ -730,25 +734,24 @@ describe('Label Cleaner → Tracking Cleanup Integration', () => {
       const knex = getTestDatabase()
 
       // Create tracking records for a user that no longer exists (orphaned)
-      // Temporarily disable foreign key checks to insert orphaned record
-      await knex.raw('PRAGMA foreign_keys = OFF')
-      await knex('plex_label_tracking').insert([
-        {
-          content_guids: JSON.stringify(['imdb:tt0111161', 'tmdb:278']),
-          content_type: 'movie',
-          user_id: 999, // Non-existent user
-          plex_rating_key: '12345',
-          labels_applied: JSON.stringify(['pulsarr:deleted-user']),
-        },
-        {
-          content_guids: JSON.stringify(['imdb:tt0068646', 'tmdb:238']),
-          content_type: 'movie',
-          user_id: SEED_USERS[0].id, // Valid user
-          plex_rating_key: '67890',
-          labels_applied: JSON.stringify(['pulsarr:test-user-primary']),
-        },
-      ])
-      await knex.raw('PRAGMA foreign_keys = ON')
+      await withoutForeignKeys(knex, async (db) => {
+        await db('plex_label_tracking').insert([
+          {
+            content_guids: JSON.stringify(['imdb:tt0111161', 'tmdb:278']),
+            content_type: 'movie',
+            user_id: 999, // Non-existent user
+            plex_rating_key: '12345',
+            labels_applied: JSON.stringify(['pulsarr:deleted-user']),
+          },
+          {
+            content_guids: JSON.stringify(['imdb:tt0068646', 'tmdb:238']),
+            content_type: 'movie',
+            user_id: SEED_USERS[0].id, // Valid user
+            plex_rating_key: '67890',
+            labels_applied: JSON.stringify(['pulsarr:test-user-primary']),
+          },
+        ])
+      })
 
       // Mock PlexServer
       const mockGetMetadata = vi.fn()

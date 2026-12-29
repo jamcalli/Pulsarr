@@ -12,7 +12,11 @@ import {
   vi,
 } from 'vitest'
 import { build } from '../../helpers/app.js'
-import { getTestDatabase, resetDatabase } from '../../helpers/database.js'
+import {
+  getTestDatabase,
+  isPostgresTest,
+  resetDatabase,
+} from '../../helpers/database.js'
 import { seedAll } from '../../helpers/seeds/index.js'
 
 const TEST_JOB = 'scheduler-bugs-test-job'
@@ -231,18 +235,21 @@ describe('scheduler', () => {
     expect(reset).toHaveBeenCalledTimes(1)
   })
 
-  it('reads unparseable run info as no run', async () => {
-    await app.db.createSchedule({
-      name: TEST_JOB,
-      type: 'interval',
-      config: { hours: 1 },
-      enabled: false,
-      last_run: null,
-    })
-    await getTestDatabase()('schedules')
-      .where({ name: TEST_JOB })
-      .update({ last_run: 'not json' })
+  it.skipIf(isPostgresTest())(
+    'reads unparseable run info as no run',
+    async () => {
+      await app.db.createSchedule({
+        name: TEST_JOB,
+        type: 'interval',
+        config: { hours: 1 },
+        enabled: false,
+        last_run: null,
+      })
+      await getTestDatabase()('schedules')
+        .where({ name: TEST_JOB })
+        .update({ last_run: 'not json' })
 
-    expect((await app.db.getScheduleByName(TEST_JOB))?.last_run).toBeNull()
-  })
+      expect((await app.db.getScheduleByName(TEST_JOB))?.last_run).toBeNull()
+    },
+  )
 })

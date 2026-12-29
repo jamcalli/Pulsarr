@@ -1,4 +1,5 @@
 import type { Knex } from 'knex'
+import { setLastId } from '../database.js'
 
 /**
  * Seed data for router_rules table
@@ -119,12 +120,8 @@ export const SEED_ROUTER_RULES = [
 export async function seedRouterRules(knex: Knex): Promise<void> {
   await knex('router_rules').insert(SEED_ROUTER_RULES)
 
-  // Update sqlite_sequence to ensure future auto-increments start after our seed data
   if (SEED_ROUTER_RULES.length > 0) {
     const maxId = Math.max(...SEED_ROUTER_RULES.map((rule) => rule.id))
-    await knex.raw(
-      `INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('router_rules', ?)`,
-      [maxId],
-    )
+    await setLastId(knex, 'router_rules', maxId)
   }
 }
