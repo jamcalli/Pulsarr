@@ -622,7 +622,7 @@ console.log(`Built ${zipPath} (${sizeMb.toFixed(0)}M)`)
 
 if (args.has('--run')) {
   if (isWindows) {
-    run('cmd', ['/c', 'start.bat'], outDir)
+    execFileSync('cmd', ['/c', 'start.bat'], { stdio: 'inherit', cwd: outDir })
   } else {
     run('./start.sh', [], outDir)
   }

@@ -56,7 +56,11 @@ login() {
   curl -fsS --json '{"login":"ci-user","password":"ci-password"}' "$URL/v1/users/login"
 }
 
-unzip -q "$PREVIOUS" -d "$WORK"
+case "$OS" in
+  # Git Bash has no unzip, and its own tar cannot read zips
+  MINGW* | MSYS*) /c/Windows/System32/tar.exe -xf "$(cygpath -w "$PREVIOUS")" -C "$(cygpath -w "$WORK")" ;;
+  *) unzip -q "$PREVIOUS" -d "$WORK" ;;
+esac
 mv "$WORK"/pulsarr-*/ "$APP"
 cd "$APP"
 

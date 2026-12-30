@@ -113,7 +113,7 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: scripts/installers/windows
         run: |
-          unzip -q "$GITHUB_WORKSPACE/$ZIP"
+          /c/Windows/System32/tar.exe -xf "../../../$ZIP"
           mv "pulsarr-$VERSION-$TARGET" build
           # Empty folders for older updaters, which the installer has no use for
           rmdir build/{dist,node_modules,migrations,packages}
@@ -140,7 +140,11 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           "/c/Program Files/Pulsarr/pulsarr-service.exe" stop
-          for _ in $(seq 30); do tasklist | grep -q '^pulsarr.exe' || break; sleep 1; done
+          for _ in $(seq 30); do
+            # grep -q would end the pipe early, which pipefail reports as no match
+            tasklist | grep '^pulsarr.exe' > /dev/null || break
+            sleep 1
+          done
           dataDir="$(cygpath -w "$RUNNER_TEMP/running")" "/c/Program Files/Pulsarr/pulsarr.exe" > /dev/null 2>&1 &
           ./scripts/check-startup.sh
           code=0
