@@ -3,12 +3,6 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Tag to build installers for (e.g., v0.10.0-beta.1)"
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
@@ -16,7 +10,6 @@ jobs:
   # Prepare: prerelease detection and branch validation
   # ---------------------------------------------------------------------------
   prepare:
-    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       is_prerelease: ${{ steps.check-prerelease.outputs.is_prerelease }}
@@ -323,11 +316,19 @@ jobs:
           category: trivy-release-bun
 
   # ---------------------------------------------------------------------------
-  # Release: Native builds + GitHub Release (runs parallel with Docker jobs)
+  # Native: Build and test the zips and installers on all five platforms
+  # ---------------------------------------------------------------------------
+  native:
+    needs: prepare
+    uses: ./.github/workflows/native-build.yml
+    secrets:
+      TMDBAPIKEY: ${{ secrets.TMDBAPIKEY }}
+
+  # ---------------------------------------------------------------------------
+  # Release: GitHub Release with the native files (runs parallel with Docker jobs)
   # ---------------------------------------------------------------------------
   release:
-    needs: prepare
-    if: github.event_name != 'workflow_dispatch'
+    needs: [prepare, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -335,23 +336,12 @@ jobs:
       group: release-drafting
       queue: max
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download native files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          persist-credentials: false
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version-file: ".bun-version"
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build native packages
-        run: bun run build:native -- --all
-        env:
-          TMDBAPIKEY: ${{ secrets.TMDBAPIKEY }}
+          pattern: native-*
+          merge-multiple: true
+          path: release-files
 
       - name: Create Draft Release
         uses: release-drafter/release-drafter@219950ee989b0cc9e6515de35a006bb6686309b7 # v8
@@ -362,152 +352,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload Native Builds to Release
+      - name: Upload native files to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${{ github.ref_name }}" native-build/*.zip --clobber
-
-  # ---------------------------------------------------------------------------
-  # Installers: Windows (needs native builds uploaded to release)
-  # ---------------------------------------------------------------------------
-  build-windows-installer:
-    needs: release
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    # Run after release job succeeds, or run standalone when manually triggered
-    if: ${{ always() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
-    strategy:
-      matrix:
-        include:
-          - variant: standard
-            zip_suffix: "-windows-x64.zip"
-            iss_file: pulsarr.iss
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Get version
-        id: version
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-        run: |
-          if [ "$EVENT_NAME" == "workflow_dispatch" ]; then
-            VERSION="$INPUT_TAG"
-          else
-            VERSION="${GITHUB_REF#refs/tags/}"
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "version_number=${VERSION#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Download Windows ${{ matrix.variant }} zip from release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          gh release download "$RELEASE_VERSION" \
-            --pattern "pulsarr-${RELEASE_VERSION}${{ matrix.zip_suffix }}" \
-            --dir scripts/installers/windows
-
-      - name: Extract zip
-        shell: pwsh
-        run: |
-          $zip = Get-ChildItem scripts/installers/windows/*.zip | Select-Object -First 1
-          Expand-Archive -Path $zip.FullName -DestinationPath scripts/installers/windows/extracted
-          # Move contents from nested folder to build/
-          $nested = Get-ChildItem scripts/installers/windows/extracted | Select-Object -First 1
-          New-Item -ItemType Directory -Force -Path scripts/installers/windows/build
-          Move-Item "$($nested.FullName)/*" scripts/installers/windows/build/
-          Remove-Item scripts/installers/windows/extracted -Recurse
-          Remove-Item $zip.FullName
-
-      - name: Build installer with Inno Setup
-        shell: pwsh
-        env:
-          APP_VERSION: ${{ steps.version.outputs.version_number }}
-        run: |
-          # Inno Setup is pre-installed on windows-latest
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
-            /DMyAppVersion=$env:APP_VERSION `
-            scripts/installers/windows/${{ matrix.iss_file }}
-
-      - name: Upload installer to release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          gh release upload "$RELEASE_VERSION" \
-            scripts/installers/windows/Output/*.exe \
-            --clobber
-
-  # ---------------------------------------------------------------------------
-  # Installers: macOS (needs native builds uploaded to release)
-  # ---------------------------------------------------------------------------
-  build-macos-installer:
-    needs: release
-    runs-on: macos-latest
-    permissions:
-      contents: write
-    # Run after release job succeeds, or run standalone when manually triggered
-    if: ${{ always() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
-    strategy:
-      matrix:
-        arch: [x64, arm64]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Get version
-        id: version
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-        run: |
-          if [ "$EVENT_NAME" == "workflow_dispatch" ]; then
-            VERSION="$INPUT_TAG"
-          else
-            VERSION="${GITHUB_REF#refs/tags/}"
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-      - name: Download macOS zip from release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          gh release download "$RELEASE_VERSION" \
-            --pattern "pulsarr-${RELEASE_VERSION}-macos-${ARCH}.zip" \
-            --dir .
-
-      - name: Install create-dmg
-        run: brew install create-dmg
-
-      - name: Extract and build .app bundle
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          unzip -q "pulsarr-${RELEASE_VERSION}-macos-${ARCH}.zip"
-          cd "pulsarr-${RELEASE_VERSION}-macos-${ARCH}"
-          ../scripts/installers/macos/build-app.sh "$RELEASE_VERSION" "$ARCH"
-          mv "pulsarr-${RELEASE_VERSION}-macos-${ARCH}.dmg" ../
-
-      - name: Upload installer to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          gh release upload "$RELEASE_VERSION" \
-            "pulsarr-${RELEASE_VERSION}-macos-${ARCH}.dmg" \
-            --clobber
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" release-files/* --clobber

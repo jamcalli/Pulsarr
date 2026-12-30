@@ -1,0 +1,182 @@
+name: Native Build
+on:
+  workflow_call:
+    secrets:
+      TMDBAPIKEY:
+        required: false
+  workflow_dispatch:
+  pull_request:
+    branches: [master, develop]
+    paths:
+      - ".bun-version"
+      - ".github/workflows/native-build.yml"
+      - "packages/**"
+      - "scripts/build-native.ts"
+      - "scripts/check-native.sh"
+      - "scripts/check-startup.sh"
+      - "scripts/compiled-entry.ts"
+      - "scripts/installers/**"
+permissions:
+  contents: read
+
+concurrency:
+  group: native-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: native (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: macos-arm64
+            runner: macos-latest
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: windows-x64
+            runner: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Keep LF line endings on Windows
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: ".bun-version"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build zip
+        env:
+          TMDBAPIKEY: ${{ secrets.TMDBAPIKEY }}
+        run: |
+          bun run build:native
+          version="v$(jq -r .version package.json)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ZIP=native-build/pulsarr-$version-$TARGET.zip" >> "$GITHUB_ENV"
+
+      - name: Download the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern "*-$TARGET.zip" --output previous.zip
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh release download --pattern "*-setup.exe" --output previous-setup.exe
+          fi
+
+      - name: Update the latest release to this zip
+        run: ./scripts/check-native.sh previous.zip "$ZIP"
+
+      - name: Install over the latest release with install.sh
+        if: runner.os == 'Linux'
+        run: |
+          # Stands in for GitHub, so install.sh runs unchanged against local zips
+          mkdir "$RUNNER_TEMP/stub"
+          cat > "$RUNNER_TEMP/stub/curl" << 'STUB'
+          #!/bin/bash
+          case "$2" in
+            */releases/latest) echo '"tag_name": "v0.0.0"' ;;
+            *) cp "$INSTALL_ZIP" "$4" ;;
+          esac
+          STUB
+          chmod +x "$RUNNER_TEMP/stub/curl"
+          install() {
+            sudo env "PATH=$RUNNER_TEMP/stub:$PATH" "INSTALL_ZIP=$1" bash scripts/installers/linux/install.sh
+            ./scripts/check-startup.sh || { sudo journalctl -u pulsarr --no-pager; exit 1; }
+          }
+          install previous.zip
+          curl -fsS --json '{"email":"ci@example.com","username":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/create-admin
+          install "$ZIP"
+          curl -fsS --json '{"login":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/login
+          test ! -e /opt/pulsarr/bun
+          test ! -e /opt/pulsarr/dist
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        working-directory: scripts/installers/windows
+        run: |
+          unzip -q "$GITHUB_WORKSPACE/$ZIP"
+          mv "pulsarr-$VERSION-$TARGET" build
+          # Empty folders for older updaters, which the installer has no use for
+          rmdir build/{dist,node_modules,migrations,packages}
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DMyAppVersion=${VERSION#v}" pulsarr.iss
+          mv Output/*.exe "$GITHUB_WORKSPACE/native-build/"
+
+      - name: Install over the latest release on Windows
+        if: runner.os == 'Windows'
+        run: |
+          install() {
+            MSYS_NO_PATHCONV=1 "$1" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$(cygpath -w "$RUNNER_TEMP/setup.log")" \
+              || { cat "$RUNNER_TEMP/setup.log"; exit 1; }
+            ./scripts/check-startup.sh || { cat "$RUNNER_TEMP/setup.log"; exit 1; }
+          }
+          install ./previous-setup.exe
+          curl -fsS --json '{"email":"ci@example.com","username":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/create-admin
+          install "native-build/pulsarr-$VERSION-$TARGET-setup.exe"
+          curl -fsS --json '{"login":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/login
+          sc query pulsarr | grep RUNNING
+          test ! -e "/c/Program Files/Pulsarr/bun.exe"
+          test ! -e "/c/Program Files/Pulsarr/dist"
+
+      - name: Refuse to install over a running copy on Windows
+        if: runner.os == 'Windows'
+        run: |
+          "/c/Program Files/Pulsarr/pulsarr-service.exe" stop
+          for _ in $(seq 30); do tasklist | grep -q '^pulsarr.exe' || break; sleep 1; done
+          dataDir="$(cygpath -w "$RUNNER_TEMP/running")" "/c/Program Files/Pulsarr/pulsarr.exe" > /dev/null 2>&1 &
+          ./scripts/check-startup.sh
+          code=0
+          "native-build/pulsarr-$VERSION-$TARGET-setup.exe" //VERYSILENT //SUPPRESSMSGBOXES //NORESTART || code=$?
+          taskkill //F //IM pulsarr.exe
+          # Setup exits with 7 when its own check stops it, before it changes any files
+          test "$code" = 7
+
+      - name: Build macOS app
+        if: runner.os == 'macOS'
+        run: |
+          brew install create-dmg
+          unzip -q "$ZIP" -d "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/pulsarr-$VERSION-$TARGET"
+          "$GITHUB_WORKSPACE/scripts/installers/macos/build-app.sh" "$VERSION" "${TARGET#macos-}"
+          mv ./*.dmg "$GITHUB_WORKSPACE/native-build/"
+
+      - name: Open the app from the disk image
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach native-build/*.dmg -mountpoint "$RUNNER_TEMP/dmg" -nobrowse
+          cp -R "$RUNNER_TEMP/dmg/Pulsarr.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          open /Applications/Pulsarr.app
+          ./scripts/check-startup.sh || { cat ~/.config/Pulsarr/logs/*; exit 1; }
+          test -f ~/.config/Pulsarr/.env
+          # The docs give this as the way to stop it
+          pkill -f Pulsarr.app
+          for _ in $(seq 20); do pgrep -f Pulsarr.app > /dev/null || exit 0; sleep 1; done
+          echo "Pulsarr is still running" >&2
+          exit 1
+
+      - name: Upload native files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-${{ matrix.target }}
+          path: native-build/*
+          if-no-files-found: error
+          retention-days: 7
