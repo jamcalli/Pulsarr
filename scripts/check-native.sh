@@ -57,8 +57,11 @@ login() {
 }
 
 case "$OS" in
-  # Git Bash has no unzip, and its own tar cannot read zips
-  MINGW* | MSYS*) /c/Windows/System32/tar.exe -xf "$(cygpath -w "$PREVIOUS")" -C "$(cygpath -w "$WORK")" ;;
+  # Git Bash has no unzip, and tar.exe fails on a non-ASCII file name in the v1.2.0 zip
+  MINGW* | MSYS*)
+    ZIP="$(cygpath -w "$PREVIOUS")" DEST="$(cygpath -w "$WORK")" powershell -NoProfile -Command \
+      '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath $env:ZIP -DestinationPath $env:DEST -Force'
+    ;;
   *) unzip -q "$PREVIOUS" -d "$WORK" ;;
 esac
 mv "$WORK"/pulsarr-*/ "$APP"
