@@ -48,6 +48,10 @@ update() {
   esac
 }
 
+program_files() {
+  ls pulsarr pulsarr.exe bun bun.exe package.json dist/server.js 2> /dev/null || true
+}
+
 create_admin() {
   curl -fsS --json '{"email":"ci@example.com","username":"ci-user","password":"ci-password"}' "$URL/v1/users/create-admin"
 }
@@ -66,6 +70,7 @@ case "$OS" in
 esac
 mv "$WORK"/pulsarr-*/ "$APP"
 cd "$APP"
+previous_files="$(program_files)"
 
 # Linux keeps settings and data beside the program, so the update has to leave them alone
 if [ "$OS" = Linux ]; then
@@ -98,26 +103,31 @@ stop
 # The first update ran the previous updater, this one runs the new one
 update "$NEW"
 
-# An old-style zip without its dist folder has to be refused before anything is replaced
-mkdir -p "$WORK"/pulsarr-broken/{node_modules,migrations,packages}
-touch "$WORK"/pulsarr-broken/{bun,bun.exe,start.sh,start.bat}
-case "$OS" in
-  MINGW* | MSYS*) (cd "$WORK" && /c/Windows/System32/tar.exe -a -cf broken.zip pulsarr-broken) ;;
-  *) (cd "$WORK" && zip -qr broken.zip pulsarr-broken) ;;
-esac
-if refusal="$(update "$WORK/broken.zip")"; then
-  echo "The updater accepted an incomplete zip" >&2
-  exit 1
-fi
-grep "zip is incomplete" <<< "$refusal"
+# An old-style zip with something missing has to be refused before anything is replaced
+for missing in dist package.json; do
+  broken="pulsarr-without-$missing"
+  mkdir -p "$WORK/$broken"/{dist,node_modules,migrations,packages}
+  touch "$WORK/$broken"/{bun,bun.exe,package.json,start.sh,start.bat}
+  rm -r "${WORK:?}/$broken/$missing"
+  case "$OS" in
+    MINGW* | MSYS*) (cd "$WORK" && /c/Windows/System32/tar.exe -a -cf "$broken.zip" "$broken") ;;
+    *) (cd "$WORK" && zip -qr "$broken.zip" "$broken") ;;
+  esac
+  if refusal="$(update "$WORK/$broken.zip")"; then
+    echo "The updater accepted a zip without $missing" >&2
+    exit 1
+  fi
+  grep "zip is incomplete" <<< "$refusal"
+done
 
 start
 login
 stop
 
 update "$PREVIOUS"
-if [ ! -e bun ] && [ ! -e bun.exe ] && [ ! -e pulsarr ] && [ ! -e pulsarr.exe ]; then
-  echo "Going back to the previous release left no program behind" >&2
+if [ "$(program_files)" != "$previous_files" ]; then
+  echo "Going back to the previous release left these program files:" >&2
+  program_files >&2
   exit 1
 fi
 grep -q listenPort=3910 "$config/.env"

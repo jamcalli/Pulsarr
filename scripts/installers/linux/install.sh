@@ -130,7 +130,7 @@ install_files() {
     # Everything any release has shipped, so this also works across zip layouts.
     local owned_files="pulsarr bun bun.lock package.json"
     local owned_dirs="dist node_modules migrations packages"
-    local staging f d
+    local staging f
 
     mkdir -p "$INSTALL_DIR"
 
@@ -155,9 +155,9 @@ install_files() {
         die "Copy failed. No changes were made to the installation."
     fi
 
-    # A release without the pulsarr program needs Bun and every folder to start
+    # A release without the pulsarr program needs all of these to start
     if [[ ! -f "${staging}/pulsarr" ]]; then
-        for f in bun $owned_dirs; do
+        for f in bun package.json $owned_dirs; do
             if [[ ! -e "${staging}/${f}" ]]; then
                 rm -rf "${staging:?}"
                 die "Release payload is incomplete (${f} missing). No changes were made."
@@ -165,15 +165,12 @@ install_files() {
         done
     fi
 
-    for f in $owned_files; do
-        rm -f "${INSTALL_DIR}/${f}"
-    done
-    for d in $owned_dirs; do
-        # Compiled releases carry these empty for older updaters
-        rmdir "${staging}/${d}" 2>/dev/null || true
-        rm -rf "${INSTALL_DIR:?}/${d}"
-        if [[ -d "${staging}/${d}" ]]; then
-            mv "${staging}/${d}" "${INSTALL_DIR}/${d}"
+    for f in $owned_files $owned_dirs; do
+        # Compiled releases carry the folders empty for older updaters
+        rmdir "${staging}/${f}" 2>/dev/null || true
+        rm -rf "${INSTALL_DIR:?}/${f}"
+        if [[ -e "${staging}/${f}" ]]; then
+            mv "${staging}/${f}" "${INSTALL_DIR}/${f}"
         fi
     done
     if ! cp -a "${staging}/." "${INSTALL_DIR}/"; then

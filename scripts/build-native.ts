@@ -50,14 +50,13 @@ exec ./pulsarr "$@"
 
 const UPDATE_UNIX = `#!/bin/bash
 # Update a portable Pulsarr install from a downloaded release zip.
-# Replaces only Pulsarr's own program files; your config and data are left alone.
+# Replaces only Pulsarr's own program files. Your config and data are left alone.
 #
 # Usage: ./update.sh <path-to-new-release-zip>
 set -euo pipefail
 
-# The cp below overwrites this script mid-run. Bash reads the script from disk as
-# it executes, so keep the whole body in a function (parsed up front) and exit on
-# the last line before bash can read past it into the replacement.
+# The update replaces this file while bash is still reading it, so everything
+# stays in one function and the last line exits.
 main() {
   ZIP="\${1:-}"
   if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
@@ -92,9 +91,9 @@ main() {
   # Everything any release has shipped, so this also works across zip layouts.
   FILES="pulsarr bun bun.lock package.json"
   DIRS="dist node_modules migrations packages"
-  # A release without the pulsarr program needs Bun and every folder to start.
+  # A release without the pulsarr program needs all of these to start.
   if [ ! -f "$NEW/pulsarr" ]; then
-    for f in bun $DIRS; do
+    for f in bun package.json $DIRS; do
       if [ ! -e "$NEW/$f" ]; then
         echo "This release zip is incomplete. No changes were made."
         exit 1
@@ -112,11 +111,10 @@ main() {
     echo "Copy failed. No changes were made to the installation."
     exit 1
   fi
-  for f in $FILES; do rm -f "$INSTALL_DIR/$f"; done
-  for d in $DIRS; do
-    rmdir "$STAGE/$d" 2>/dev/null || true
-    rm -rf "\${INSTALL_DIR:?}/$d"
-    if [ -d "$STAGE/$d" ]; then mv "$STAGE/$d" "$INSTALL_DIR/$d"; fi
+  for f in $FILES $DIRS; do
+    rmdir "$STAGE/$f" 2>/dev/null || true
+    rm -rf "\${INSTALL_DIR:?}/$f"
+    if [ -e "$STAGE/$f" ]; then mv "$STAGE/$f" "$INSTALL_DIR/$f"; fi
   done
   cp -a "$STAGE/." "$INSTALL_DIR/"
   rm -rf "$STAGE"
@@ -196,8 +194,8 @@ if not exist "!NEW!\\start.bat" (
   rd /s /q "%STAGEDIR%" 2>nul
   exit /b 1
 )
-rem A release without pulsarr.exe needs Bun and every folder to start.
-if not exist "!NEW!\\pulsarr.exe" for %%F in (bun.exe dist node_modules migrations packages) do (
+rem A release without pulsarr.exe needs all of these to start.
+if not exist "!NEW!\\pulsarr.exe" for %%F in (bun.exe package.json dist node_modules migrations packages) do (
   if not exist "!NEW!\\%%F" (
     echo This release zip is incomplete. No changes were made.
     rd /s /q "%STAGEDIR%" 2>nul

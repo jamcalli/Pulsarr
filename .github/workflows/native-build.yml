@@ -9,6 +9,7 @@ on:
     branches: [master, develop]
     paths:
       - ".bun-version"
+      - ".env.example"
       - ".github/workflows/native-build.yml"
       - "packages/**"
       - "scripts/build-native.ts"
@@ -71,7 +72,8 @@ jobs:
           bun run build:native
           version="v$(jq -r .version package.json)"
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "ZIP=native-build/pulsarr-$version-$TARGET.zip" >> "$GITHUB_ENV"
+          # The zip command reads extra arguments from a variable named ZIP
+          echo "NATIVE_ZIP=native-build/pulsarr-$version-$TARGET.zip" >> "$GITHUB_ENV"
 
       - name: Download the latest release
         env:
@@ -83,7 +85,7 @@ jobs:
           fi
 
       - name: Update the latest release to this zip
-        run: ./scripts/check-native.sh previous.zip "$ZIP"
+        run: ./scripts/check-native.sh previous.zip "$NATIVE_ZIP"
 
       - name: Install over the latest release with install.sh
         if: runner.os == 'Linux'
@@ -104,7 +106,7 @@ jobs:
           }
           install previous.zip
           curl -fsS --json '{"email":"ci@example.com","username":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/create-admin
-          install "$ZIP"
+          install "$NATIVE_ZIP"
           curl -fsS --json '{"login":"ci-user","password":"ci-password"}' http://127.0.0.1:3003/v1/users/login
           test ! -e /opt/pulsarr/bun
           test ! -e /opt/pulsarr/dist
@@ -113,7 +115,7 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: scripts/installers/windows
         run: |
-          /c/Windows/System32/tar.exe -xf "../../../$ZIP"
+          /c/Windows/System32/tar.exe -xf "../../../$NATIVE_ZIP"
           mv "pulsarr-$VERSION-$TARGET" build
           # Empty folders for older updaters, which the installer has no use for
           rmdir build/{dist,node_modules,migrations,packages}
@@ -157,7 +159,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           brew install create-dmg
-          unzip -q "$ZIP" -d "$RUNNER_TEMP"
+          unzip -q "$NATIVE_ZIP" -d "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/pulsarr-$VERSION-$TARGET"
           "$GITHUB_WORKSPACE/scripts/installers/macos/build-app.sh" "$VERSION" "${TARGET#macos-}"
           mv ./*.dmg "$GITHUB_WORKSPACE/native-build/"
