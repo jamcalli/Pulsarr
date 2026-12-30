@@ -92,9 +92,14 @@ main() {
   # Everything any release has shipped, so this also works across zip layouts.
   FILES="pulsarr bun bun.lock package.json"
   DIRS="dist node_modules migrations packages"
-  if [ ! -f "$NEW/pulsarr" ] && [ ! -f "$NEW/bun" ]; then
-    echo "This release zip is incomplete (pulsarr missing)."
-    exit 1
+  # A release without the pulsarr program needs Bun and every folder to start.
+  if [ ! -f "$NEW/pulsarr" ]; then
+    for f in bun $DIRS; do
+      if [ ! -e "$NEW/$f" ]; then
+        echo "This release zip is incomplete. No changes were made."
+        exit 1
+      fi
+    done
   fi
 
   echo "Replacing application files..."
@@ -191,10 +196,13 @@ if not exist "!NEW!\\start.bat" (
   rd /s /q "%STAGEDIR%" 2>nul
   exit /b 1
 )
-if not exist "!NEW!\\pulsarr.exe" if not exist "!NEW!\\bun.exe" (
-  echo This release zip is incomplete ^(pulsarr.exe missing^).
-  rd /s /q "%STAGEDIR%" 2>nul
-  exit /b 1
+rem A release without pulsarr.exe needs Bun and every folder to start.
+if not exist "!NEW!\\pulsarr.exe" for %%F in (bun.exe dist node_modules migrations packages) do (
+  if not exist "!NEW!\\%%F" (
+    echo This release zip is incomplete. No changes were made.
+    rd /s /q "%STAGEDIR%" 2>nul
+    exit /b 1
+  )
 )
 
 if exist "!INSTALL!\\pulsarr-service.exe" (

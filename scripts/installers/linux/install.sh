@@ -155,9 +155,14 @@ install_files() {
         die "Copy failed. No changes were made to the installation."
     fi
 
-    if [[ ! -f "${staging}/pulsarr" && ! -f "${staging}/bun" ]]; then
-        rm -rf "${staging:?}"
-        die "Release payload is incomplete (pulsarr missing). No changes were made."
+    # A release without the pulsarr program needs Bun and every folder to start
+    if [[ ! -f "${staging}/pulsarr" ]]; then
+        for f in bun $owned_dirs; do
+            if [[ ! -e "${staging}/${f}" ]]; then
+                rm -rf "${staging:?}"
+                die "Release payload is incomplete (${f} missing). No changes were made."
+            fi
+        done
     fi
 
     for f in $owned_files; do

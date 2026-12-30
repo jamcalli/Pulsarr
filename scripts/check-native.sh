@@ -97,6 +97,20 @@ stop
 
 # The first update ran the previous updater, this one runs the new one
 update "$NEW"
+
+# An old-style zip without its dist folder has to be refused before anything is replaced
+mkdir -p "$WORK"/pulsarr-broken/{node_modules,migrations,packages}
+touch "$WORK"/pulsarr-broken/{bun,bun.exe,start.sh,start.bat}
+case "$OS" in
+  MINGW* | MSYS*) (cd "$WORK" && /c/Windows/System32/tar.exe -a -cf broken.zip pulsarr-broken) ;;
+  *) (cd "$WORK" && zip -qr broken.zip pulsarr-broken) ;;
+esac
+if refusal="$(update "$WORK/broken.zip")"; then
+  echo "The updater accepted an incomplete zip" >&2
+  exit 1
+fi
+grep "zip is incomplete" <<< "$refusal"
+
 start
 login
 stop
