@@ -1,4 +1,4 @@
 :HL["/Pulsarr/next/_next/static/chunks/0a0t32o6a_sqm.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
-0:{"b":"iS02UiA9DJoD7eXhvKPHP","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"sgjCxV0_nW1HM-eupZ6u2","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
