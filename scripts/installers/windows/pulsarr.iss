@@ -52,18 +52,21 @@ Name: "service"; Description: "Install as Windows Service"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "startafterinstall"; Description: "Start Pulsarr after installation"; GroupDescription: "Startup:"; Flags: checkedonce
+Name: "startafterinstall"; Description: "Start Pulsarr after installation"; GroupDescription: "Startup:"
 Name: "firewall"; Description: "Allow access from other devices on your network (adds a Windows Firewall rule)"; GroupDescription: "Network Access:"
 
 [InstallDelete]
-; Clear the code dirs before copying so files removed between releases can't linger.
+; Runtime and code folders shipped up to v1.2.0, before the single executable.
+Type: files; Name: "{app}\bun.exe"
+Type: files; Name: "{app}\bun.lock"
+Type: files; Name: "{app}\package.json"
 Type: filesandordirs; Name: "{app}\dist"
 Type: filesandordirs; Name: "{app}\node_modules"
 Type: filesandordirs; Name: "{app}\migrations"
 Type: filesandordirs; Name: "{app}\packages"
 ; Shipped by older installers; now excluded from [Files]
 Type: files; Name: "{app}\README.txt"
-; Leftover lock probe from an interrupted run
+; Leftover lock probe from an older installer
 Type: files; Name: "{app}\bun.exe.locktest"
 ; Older installers put code in the data dir; remove those copies (keep .env, db, logs).
 Type: filesandordirs; Name: "{#MyAppDataDir}\dist"
@@ -81,9 +84,8 @@ Type: files; Name: "{#MyAppDataDir}\.env.example"
 Type: files; Name: "{#MyAppDataDir}\pulsarr.ico"
 Type: files; Name: "{#MyAppDataDir}\README.txt"
 Type: files; Name: "{#MyAppDataDir}\bun.exe.locktest"
-; Legacy installs wrote their uninstaller into the user-writable data dir, where
-; any local user could replace it before an admin runs it. Skipped when the
-; install dir is the data dir so the live uninstall log survives.
+; Any local user could replace an old uninstaller in the data dir before an admin
+; runs it. Skipped when that is also the install dir, to keep the live one.
 Type: files; Name: "{#MyAppDataDir}\unins*.exe"; Check: not AppIsDataDir
 Type: files; Name: "{#MyAppDataDir}\unins*.dat"; Check: not AppIsDataDir
 Type: files; Name: "{#MyAppDataDir}\unins*.msg"; Check: not AppIsDataDir
@@ -113,7 +115,7 @@ Filename: "cmd.exe"; Parameters: "/c if not exist ""{#MyAppDataDir}\.env"" copy 
 ; Services never get the firewall consent prompt, so remote access needs an
 ; explicit rule. netsh add stacks duplicates by name; delete clears all matches.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Pulsarr"""; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Pulsarr"" dir=in action=allow program=""{app}\bun.exe"" protocol=TCP profile=private,domain remoteip=localsubnet"; Flags: runhidden; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Pulsarr"" dir=in action=allow program=""{app}\pulsarr.exe"" protocol=TCP profile=private,domain remoteip=localsubnet"; Flags: runhidden; Tasks: firewall
 ; Task-gated entries only run when selected; unchecking must remove the old rule
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Pulsarr"""; Flags: runhidden; Check: not WizardIsTaskSelected('firewall')
 ; Install and start service
@@ -152,34 +154,25 @@ begin
     WizardForm.DirEdit.Text := ExpandConstant('{autopf}\{#MyAppName}');
 end;
 
-{ A locked bun.exe means Pulsarr is still running. Returns '' when the
-  file is absent or free. }
-function CheckBunLocked(BunPath: String): String;
+{ Windows refuses write access to a running program. Returns '' when the file
+  is absent or free. }
+function CheckProgramLocked(ProgramPath: String): String;
 var
-  ProbePath: String;
-  I, J: Integer;
+  Stream: TFileStream;
+  I: Integer;
 begin
   Result := '';
-  if not FileExists(BunPath) then
+  if not FileExists(ProgramPath) then
     Exit;
-  ProbePath := BunPath + '.locktest';
-  { A stale probe file from an interrupted run blocks the rename below }
-  DeleteFile(ProbePath);
   for I := 1 to 5 do
   begin
-    if RenameFile(BunPath, ProbePath) then
-    begin
-      { Retry the restore; AV scanners can briefly lock a renamed file }
-      for J := 1 to 5 do
-      begin
-        if RenameFile(ProbePath, BunPath) then
-          Exit;
-        Sleep(1000);
-      end;
-      Result := 'Setup could not restore bun.exe. Rename ' + ProbePath + ' back to bun.exe, then run Setup again.';
+    try
+      Stream := TFileStream.Create(ProgramPath, fmOpenReadWrite or fmShareExclusive);
+      Stream.Free;
       Exit;
+    except
+      Sleep(2000);
     end;
-    Sleep(2000);
   end;
   Result := 'Pulsarr appears to be running. Stop the Pulsarr service or close the Pulsarr window, then run Setup again.';
 end;
@@ -229,7 +222,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  ResultCode: Integer;
+  ResultCode, I: Integer;
 begin
   Result := '';
 
@@ -250,16 +243,23 @@ begin
   if FileExists(ExpandConstant('{app}\pulsarr-service.exe')) then
   begin
     Exec(ExpandConstant('{app}\pulsarr-service.exe'), 'stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    { WinSW stop can return before the process tree exits }
-    Sleep(2000);
+    { WinSW stop can return early, and a service that is still stopping ignores the start in [Run] }
+    for I := 1 to 30 do
+    begin
+      Sleep(1000);
+      Exec(ExpandConstant('{cmd}'), '/c sc query pulsarr | findstr "RUNNING PENDING"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      if ResultCode <> 0 then
+        Break;
+    end;
   end;
 
-  { Abort here, before InstallDelete wipes the code dirs with no rollback.
-    Check the legacy data-dir copy too: a compact install never registered
-    the service, so nothing above stops an instance still running there. }
-  Result := CheckBunLocked(ExpandConstant('{app}\bun.exe'));
+  { Abort before InstallDelete, which has no rollback. The data-dir copy may come
+    from a compact install, which has no service for the steps above to stop. }
+  Result := CheckProgramLocked(ExpandConstant('{app}\pulsarr.exe'));
+  if Result = '' then
+    Result := CheckProgramLocked(ExpandConstant('{app}\bun.exe'));
   if (Result = '') and (CompareText(ExpandConstant('{#MyAppDataDir}'), ExpandConstant('{app}')) <> 0) then
-    Result := CheckBunLocked(ExpandConstant('{#MyAppDataDir}\bun.exe'));
+    Result := CheckProgramLocked(ExpandConstant('{#MyAppDataDir}\bun.exe'));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -273,7 +273,7 @@ begin
     DataDir := ExpandConstant('{#MyAppDataDir}');
 
     { Create modified start.bat that sets dataDir }
-    StartBatContent := '@echo off' + CRLF + 'cd /d "%~dp0"' + CRLF + CRLF + 'set "dataDir=' + DataDir + '"' + CRLF + CRLF + 'echo Running database migrations...' + CRLF + '.\bun.exe run --bun migrations\migrate.ts' + CRLF + CRLF + 'echo Starting Pulsarr...' + CRLF + '.\bun.exe run --bun dist\server.js %*' + CRLF + CRLF + 'echo.' + CRLF + 'echo Pulsarr has exited (code: %ERRORLEVEL%)' + CRLF + 'if not defined PULSARR_SERVICE pause' + CRLF;
+    StartBatContent := '@echo off' + CRLF + 'cd /d "%~dp0"' + CRLF + CRLF + 'set "dataDir=' + DataDir + '"' + CRLF + CRLF + '.\pulsarr.exe %*' + CRLF + CRLF + 'echo.' + CRLF + 'echo Pulsarr has exited (code: %ERRORLEVEL%)' + CRLF + 'if not defined PULSARR_SERVICE pause' + CRLF;
     SaveStringToFile(ExpandConstant('{app}\start.bat'), StartBatContent, False);
 
     { Create modified pulsarr-service.xml that sets dataDir }
