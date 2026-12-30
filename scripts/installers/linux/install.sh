@@ -17,7 +17,6 @@
 
 set -euo pipefail
 
-# Configuration
 APP="pulsarr"
 APP_NAME="Pulsarr"
 APP_PORT="3003"
@@ -27,26 +26,22 @@ INSTALL_DIR="/opt/pulsarr"
 GITHUB_REPO="jamcalli/Pulsarr"
 SERVICE_FILE="/etc/systemd/system/pulsarr.service"
 
-# Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-# Logging functions
 info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 error() { echo -e "${RED}[ERROR]${NC} $1"; }
 die() { error "$1"; exit 1; }
 
-# Check if running as root
 check_root() {
     if [[ $EUID -ne 0 ]]; then
         die "This script must be run as root. Try: sudo $0"
     fi
 }
 
-# Check for systemd
 check_systemd() {
     if ! command -v systemctl &> /dev/null; then
         error "systemd is required but not found."
@@ -58,7 +53,6 @@ check_systemd() {
     fi
 }
 
-# Detect system architecture
 detect_arch() {
     local arch
     arch=$(uname -m)
@@ -75,7 +69,6 @@ detect_arch() {
     esac
 }
 
-# Get latest release version from GitHub
 get_latest_version() {
     local version
     version=$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
@@ -85,7 +78,6 @@ get_latest_version() {
     echo "$version"
 }
 
-# Download and extract release
 download_release() {
     local version="$1"
     local arch="$2"
@@ -107,7 +99,6 @@ download_release() {
         die "Failed to extract release"
     fi
 
-    # Find the extracted directory (pulsarr-vX.X.X-linux-arch)
     local extracted_dir
     extracted_dir=$(find "$tmp_dir" -maxdepth 1 -type d -name "pulsarr-*" | head -1)
 
@@ -119,7 +110,6 @@ download_release() {
     echo "$extracted_dir"
 }
 
-# Create system user
 create_user() {
     if id "$APP_USER" &>/dev/null; then
         info "User '$APP_USER' already exists"
@@ -128,24 +118,24 @@ create_user() {
         useradd -r -s /usr/sbin/nologin -M "$APP_USER"
     fi
 
-    # Ensure group exists
     if ! getent group "$APP_GROUP" &>/dev/null; then
         groupadd "$APP_GROUP"
     fi
 }
 
-# Replace only Pulsarr-owned code dirs; config and data are left alone.
+# Replace only Pulsarr-owned files, leaving config and data alone.
 # Stage in a sibling dir first so a failed copy changes nothing.
 install_files() {
     local src_dir="$1"
-    local owned="dist node_modules migrations packages"
-    local staging d
+    # Everything any release has shipped, so this also works across zip layouts.
+    local owned_files="pulsarr bun bun.lock package.json"
+    local owned_dirs="dist node_modules migrations packages"
+    local staging f d
 
     mkdir -p "$INSTALL_DIR"
 
-    # Own and lock down before stripping so the copy below can't follow a
-    # symlink planted in a previously writable INSTALL_DIR; a root-owned
-    # data symlink is kept.
+    # Lock down before stripping so the copy below can't follow a planted symlink.
+    # Root-owned data and .env symlinks are kept.
     chown root:root "$INSTALL_DIR"
     chmod 755 "$INSTALL_DIR"
     if [[ -L "${INSTALL_DIR}/data" ]] && [[ "$(stat -c %u "${INSTALL_DIR}/data")" != 0 ]]; then
@@ -165,16 +155,21 @@ install_files() {
         die "Copy failed. No changes were made to the installation."
     fi
 
-    for d in $owned; do
-        if [[ ! -d "${staging}/${d}" ]]; then
-            rm -rf "${staging:?}"
-            die "Release payload is incomplete (${d} missing). No changes were made."
-        fi
-    done
+    if [[ ! -f "${staging}/pulsarr" && ! -f "${staging}/bun" ]]; then
+        rm -rf "${staging:?}"
+        die "Release payload is incomplete (pulsarr missing). No changes were made."
+    fi
 
-    for d in $owned; do
+    for f in $owned_files; do
+        rm -f "${INSTALL_DIR}/${f}"
+    done
+    for d in $owned_dirs; do
+        # Compiled releases carry these empty for older updaters
+        rmdir "${staging}/${d}" 2>/dev/null || true
         rm -rf "${INSTALL_DIR:?}/${d}"
-        mv "${staging}/${d}" "${INSTALL_DIR}/${d}"
+        if [[ -d "${staging}/${d}" ]]; then
+            mv "${staging}/${d}" "${INSTALL_DIR}/${d}"
+        fi
     done
     if ! cp -a "${staging}/." "${INSTALL_DIR}/"; then
         rm -rf "${staging:?}"
@@ -191,18 +186,16 @@ install_files() {
     fi
 
     find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 ! -name data -exec chown -R root:root {} +
-    # Trailing slash dereferences a relocated data symlink; the symlink itself
-    # must stay root-owned or the strip above removes it on the next upgrade.
+    # The trailing slash follows a relocated data symlink. The symlink itself must
+    # stay root-owned or the strip above removes it on the next upgrade.
     chown -R "${APP_USER}:${APP_GROUP}" "${INSTALL_DIR}/data/"
     if [[ -f "${INSTALL_DIR}/.env" ]]; then
         chown "root:${APP_GROUP}" "${INSTALL_DIR}/.env"
         chmod 640 "${INSTALL_DIR}/.env"
     fi
     chmod +x "${INSTALL_DIR}/start.sh"
-    chmod +x "${INSTALL_DIR}/bun"
 }
 
-# Create systemd service
 create_service() {
     info "Creating systemd service..."
 
@@ -234,14 +227,12 @@ EOF
     systemctl daemon-reload
 }
 
-# Start service
 start_service() {
     info "Enabling and starting ${APP_NAME} service..."
     systemctl enable "$APP" --quiet
     systemctl start "$APP"
 }
 
-# Stop service if running
 stop_service() {
     if systemctl is-active --quiet "$APP" 2>/dev/null; then
         info "Stopping ${APP_NAME} service..."
@@ -249,13 +240,11 @@ stop_service() {
     fi
 }
 
-# Uninstall function
 uninstall() {
     check_root
 
     info "Uninstalling ${APP_NAME}..."
 
-    # Stop and disable service
     if systemctl is-active --quiet "$APP" 2>/dev/null; then
         info "Stopping service..."
         systemctl stop "$APP"
@@ -266,20 +255,17 @@ uninstall() {
         systemctl disable "$APP" --quiet
     fi
 
-    # Remove service file
     if [[ -f "$SERVICE_FILE" ]]; then
         info "Removing service file..."
         rm "$SERVICE_FILE"
         systemctl daemon-reload
     fi
 
-    # Remove user
     if id "$APP_USER" &>/dev/null; then
         info "Removing user '$APP_USER'..."
         userdel "$APP_USER" 2>/dev/null || true
     fi
 
-    # Handle data directory
     if [[ -d "$INSTALL_DIR" ]]; then
         if [[ "${PURGE:-false}" == "true" ]]; then
             info "Removing ${INSTALL_DIR}..."
@@ -303,7 +289,6 @@ uninstall() {
     info "${APP_NAME} has been uninstalled."
 }
 
-# Show completion message
 show_complete() {
     local version="$1"
     local ip
@@ -326,7 +311,6 @@ show_complete() {
     echo "  sudo journalctl -u ${APP} -f"
     echo ""
 
-    # Check if service is running
     sleep 2
     if systemctl is-active --quiet "$APP"; then
         info "Service is running. Open http://${ip}:${APP_PORT} to complete setup."
@@ -335,7 +319,6 @@ show_complete() {
     fi
 }
 
-# Main installation
 install() {
     check_root
     check_systemd
@@ -346,7 +329,6 @@ install() {
     echo -e "${GREEN}========================================${NC}"
     echo ""
 
-    # Check prerequisites
     for cmd in curl unzip; do
         if ! command -v "$cmd" &> /dev/null; then
             die "Required command not found: $cmd. Install it with your package manager."
@@ -361,30 +343,22 @@ install() {
     version=$(get_latest_version)
     info "Latest version: $version"
 
-    # Download and extract
     extracted_dir=$(download_release "$version" "$arch")
 
-    # Create user
     create_user
 
-    # Stop existing service if running
     stop_service
 
-    # Install files
     install_files "$extracted_dir"
 
-    # Cleanup temp files
     rm -rf "$(dirname "$extracted_dir")"
 
-    # Create and start service
     create_service
     start_service
 
-    # Show completion message
     show_complete "$version"
 }
 
-# Parse arguments
 main() {
     case "${1:-}" in
         --uninstall|-u)

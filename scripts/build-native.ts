@@ -1,23 +1,14 @@
 #!/usr/bin/env bun
 /// <reference types="bun-types" />
-/**
- * Build native distribution packages for Pulsarr
- * Produces per-platform zips with the Bun runtime included - no install needed
- *
- * Usage: bun run --bun scripts/build-native.ts [options]
- *   --run          Build for current platform and start the app
- *   --current      Build only for the current platform
- *   --all          Build for all platforms (default)
- *   --skip-build   Skip tsc/vite build (reuse existing dist/)
- */
+// Builds the zip for the current platform only, because the compiler cannot cross-compile.
+// Flags: --run starts the finished build, --skip-build reuses the binary in dist/
 
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -28,228 +19,33 @@ import packageJson from '../package.json' with { type: 'json' }
 
 const PROJECT_ROOT = resolve(import.meta.dirname, '..')
 const BUILD_DIR = resolve(PROJECT_ROOT, 'native-build')
-const COMMON_DIR = resolve(BUILD_DIR, '_common')
 
-const BUN_VERSION = readFileSync(
-  resolve(PROJECT_ROOT, '.bun-version'),
-  'utf8',
-).trim()
-if (!BUN_VERSION) {
-  throw new Error('Missing or empty .bun-version file')
-}
 const WINSW_VERSION = '2.12.0'
 const WINSW_URL = `https://github.com/winsw/winsw/releases/download/v${WINSW_VERSION}/WinSW-x64.exe`
 // WinSW publishes no checksum file, so pin the known-good hash per version
 const WINSW_SHA256 =
   '05b82d46ad331cc16bdc00de5c6332c1ef818df8ceefcd49c726553209b3a0da'
-const VERSION = packageJson.version
 
-interface Platform {
-  detectName: string
-  bunArchive: string
-  bunBinary: string
-  zipSuffix: string
+const ZIP_SUFFIXES: Record<string, string> = {
+  'linux-x64': 'linux-x64',
+  'linux-arm64': 'linux-arm64',
+  'darwin-arm64': 'macos-arm64',
+  'darwin-x64': 'macos-x64',
+  'win32-x64': 'windows-x64',
 }
 
-// Bun uses "aarch64" not "arm64" in release asset names
-const PLATFORMS: Platform[] = [
-  {
-    detectName: 'linux-x64',
-    bunArchive: 'bun-linux-x64',
-    bunBinary: 'bun',
-    zipSuffix: 'linux-x64',
-  },
-  {
-    detectName: 'linux-arm64',
-    bunArchive: 'bun-linux-aarch64',
-    bunBinary: 'bun',
-    zipSuffix: 'linux-arm64',
-  },
-  {
-    detectName: 'darwin-arm64',
-    bunArchive: 'bun-darwin-aarch64',
-    bunBinary: 'bun',
-    zipSuffix: 'macos-arm64',
-  },
-  {
-    detectName: 'darwin-x64',
-    bunArchive: 'bun-darwin-x64',
-    bunBinary: 'bun',
-    zipSuffix: 'macos-x64',
-  },
-  {
-    detectName: 'windows-x64',
-    bunArchive: 'bun-windows-x64',
-    bunBinary: 'bun.exe',
-    zipSuffix: 'windows-x64',
-  },
-]
-
-function run(cmd: string, cwd?: string) {
-  execSync(cmd, { stdio: 'inherit', cwd: cwd ?? PROJECT_ROOT })
-}
-
-function runFile(cmd: string, args: string[], cwd?: string) {
-  execFileSync(cmd, args, { stdio: 'inherit', cwd: cwd ?? PROJECT_ROOT })
-}
-
-function detectPlatform(): string {
-  const os =
-    process.platform === 'darwin'
-      ? 'darwin'
-      : process.platform === 'win32'
-        ? 'windows'
-        : process.platform === 'linux'
-          ? 'linux'
-          : null
-  const arch =
-    process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null
-  if (!os || !arch) {
-    throw new Error(`Unsupported platform: ${process.platform} ${process.arch}`)
-  }
-  return `${os}-${arch}`
-}
-
-function formatSize(bytes: number): string {
-  const mb = bytes / (1024 * 1024)
-  return `${mb.toFixed(0)}M`
-}
-
-const args = new Set(process.argv.slice(2))
-const runAfter = args.has('--run')
-const currentOnly = args.has('--current') || runAfter
-const skipBuild = args.has('--skip-build')
-const currentPlatform = detectPlatform()
-
-console.log(`=== Pulsarr Native Build v${VERSION} ===`)
-console.log(`Bun version: ${BUN_VERSION}`)
-console.log(
-  currentOnly ? `Target: ${currentPlatform} only` : 'Targets: all platforms',
-)
-console.log('')
-
-if (existsSync(BUILD_DIR)) {
-  rmSync(BUILD_DIR, { recursive: true })
-}
-mkdirSync(BUILD_DIR, { recursive: true })
-
-if (!skipBuild) {
-  console.log('[1/4] Building server...')
-  // Wipe dist first: tsc builds incrementally and never deletes stale output.
-  run('bun run clean:server')
-  run('bun run build:server')
-
-  console.log('[2/4] Building client...')
-  run('bunx rimraf dist/client')
-  run('bun run --bun vite build')
-} else {
-  console.log('[1/4] Skipping server build (--skip-build)')
-  console.log('[2/4] Skipping client build (--skip-build)')
-}
-
-console.log('[3/4] Assembling common files...')
-mkdirSync(COMMON_DIR, { recursive: true })
-
-// dist/ - tsc server output + vite client output
-const distDir = resolve(PROJECT_ROOT, 'dist')
-if (!existsSync(distDir)) {
-  throw new Error(
-    'dist/ directory not found. Run build first or remove --skip-build flag.',
-  )
-}
-cpSync(distDir, resolve(COMMON_DIR, 'dist'), {
-  recursive: true,
-})
-const nestedBuild = resolve(COMMON_DIR, 'dist', 'native-build')
-if (existsSync(nestedBuild)) {
-  rmSync(nestedBuild, { recursive: true })
-}
-
-// migrations/ - Knex runtime directory scanning + utils (clientDetection.ts)
-mkdirSync(resolve(COMMON_DIR, 'migrations'), { recursive: true })
-cpSync(
-  resolve(PROJECT_ROOT, 'migrations', 'migrations'),
-  resolve(COMMON_DIR, 'migrations', 'migrations'),
-  { recursive: true },
-)
-cpSync(
-  resolve(PROJECT_ROOT, 'migrations', 'utils'),
-  resolve(COMMON_DIR, 'migrations', 'utils'),
-  { recursive: true },
-)
-cpSync(
-  resolve(PROJECT_ROOT, 'migrations', 'knexfile.ts'),
-  resolve(COMMON_DIR, 'migrations', 'knexfile.ts'),
-)
-cpSync(
-  resolve(PROJECT_ROOT, 'migrations', 'migrate.ts'),
-  resolve(COMMON_DIR, 'migrations', 'migrate.ts'),
-)
-
-// packages/ - local packages (package.json uses file: references)
-mkdirSync(resolve(COMMON_DIR, 'packages'), { recursive: true })
-for (const name of ['better-sqlite3-bun', 'runtime-env']) {
-  cpSync(
-    resolve(PROJECT_ROOT, 'packages', name),
-    resolve(COMMON_DIR, 'packages', name),
-    { recursive: true },
-  )
-}
-
-cpSync(
-  resolve(PROJECT_ROOT, '.env.example'),
-  resolve(COMMON_DIR, '.env.example'),
-)
-
-const TMDB_PLACEHOLDER = /^# tmdbApiKey=$/m
-const tmdbKey = process.env.TMDBAPIKEY
-if (tmdbKey) {
-  const envExample = resolve(COMMON_DIR, '.env.example')
-  const content = readFileSync(envExample, 'utf8')
-  if (!TMDB_PLACEHOLDER.test(content)) {
-    throw new Error('.env.example has no "# tmdbApiKey=" line to fill in')
-  }
-  writeFileSync(
-    envExample,
-    content.replace(TMDB_PLACEHOLDER, () => `tmdbApiKey=${tmdbKey}`),
-  )
-  console.log('    Injected TMDB API key into .env.example')
-}
-
-cpSync(
-  resolve(PROJECT_ROOT, 'package.json'),
-  resolve(COMMON_DIR, 'package.json'),
-)
-cpSync(resolve(PROJECT_ROOT, 'bun.lock'), resolve(COMMON_DIR, 'bun.lock'))
-
-console.log('    Installing production dependencies...')
-try {
-  run('bun install --production --frozen-lockfile --omit=peer', COMMON_DIR)
-} catch (e) {
-  console.log(
-    '    Frozen lockfile failed, retrying without:',
-    e instanceof Error ? e.message : e,
-  )
-  run('bun install --production --omit=peer', COMMON_DIR)
-}
-
-// Type packages arrive as hard deps of runtime packages (e.g. @types/ws via @discordjs/ws)
-const typesDir = resolve(COMMON_DIR, 'node_modules', '@types')
-if (existsSync(typesDir)) {
-  rmSync(typesDir, { recursive: true })
-}
-
-console.log('[4/4] Packaging platforms...')
+// Updaters up to v1.2.0 reject a zip without these folders, so it carries them empty
+const LEGACY_DIRS = ['dist', 'node_modules', 'migrations', 'packages']
 
 const UNIX_START = `#!/bin/bash
 set -euo pipefail
 cd "$(dirname "\${BASH_SOURCE[0]}")"
 
-echo "Running database migrations..."
-./bun run --bun migrations/migrate.ts
+# Clear what releases up to v1.2.0 leave behind. rmdir only removes empty folders.
+rm -f bun bun.lock package.json 2>/dev/null || true
+rmdir dist node_modules migrations packages 2>/dev/null || true
 
-echo "Starting Pulsarr..."
-exec ./bun run --bun dist/server.js "$@"
+exec ./pulsarr "$@"
 `
 
 const UPDATE_UNIX = `#!/bin/bash
@@ -293,17 +89,17 @@ main() {
     echo "This does not look like a Pulsarr release zip (start.sh not found)."
     exit 1
   fi
-  OWNED="dist node_modules migrations packages"
-  for d in $OWNED; do
-    if [ ! -d "$NEW/$d" ]; then
-      echo "This release zip is incomplete ($d missing)."
-      exit 1
-    fi
-  done
+  # Everything any release has shipped, so this also works across zip layouts.
+  FILES="pulsarr bun bun.lock package.json"
+  DIRS="dist node_modules migrations packages"
+  if [ ! -f "$NEW/pulsarr" ] && [ ! -f "$NEW/bun" ]; then
+    echo "This release zip is incomplete (pulsarr missing)."
+    exit 1
+  fi
 
   echo "Replacing application files..."
-  # Stage inside the install dir (same filesystem, so mv is a rename) and only
-  # then delete Pulsarr-owned code dirs; config and data are left in place.
+  # Stage inside the install dir (same filesystem, so mv is a rename) before
+  # deleting Pulsarr-owned files. Config and data are left in place.
   find "$INSTALL_DIR" -maxdepth 1 -name '.update-staging.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   STAGE="$(mktemp -d "$INSTALL_DIR/.update-staging.XXXXXX")" || { echo "Failed to create staging directory."; exit 1; }
   trap 'rm -rf "$TMP" "$STAGE"' EXIT
@@ -311,13 +107,15 @@ main() {
     echo "Copy failed. No changes were made to the installation."
     exit 1
   fi
-  for d in $OWNED; do
-    rm -rf "$INSTALL_DIR/$d"
-    mv "$STAGE/$d" "$INSTALL_DIR/$d"
+  for f in $FILES; do rm -f "$INSTALL_DIR/$f"; done
+  for d in $DIRS; do
+    rmdir "$STAGE/$d" 2>/dev/null || true
+    rm -rf "\${INSTALL_DIR:?}/$d"
+    if [ -d "$STAGE/$d" ]; then mv "$STAGE/$d" "$INSTALL_DIR/$d"; fi
   done
   cp -a "$STAGE/." "$INSTALL_DIR/"
   rm -rf "$STAGE"
-  chmod +x "$INSTALL_DIR/start.sh" "$INSTALL_DIR/bun" 2>/dev/null || true
+  chmod +x "$INSTALL_DIR/start.sh" "$INSTALL_DIR/pulsarr" "$INSTALL_DIR/bun" 2>/dev/null || true
 
   echo "Update complete. Start Pulsarr with ./start.sh (or restart your service)."
 }
@@ -328,11 +126,11 @@ main "$@"; exit 0
 const WINDOWS_START = `@echo off
 cd /d "%~dp0"
 
-echo Running database migrations...
-.\\bun.exe run --bun migrations\\migrate.ts
+rem Clear what releases up to v1.2.0 leave behind. rd without /s only removes empty folders.
+del /q bun.exe bun.lock package.json 2>nul
+for %%D in (dist node_modules migrations packages) do rd "%%D" 2>nul
 
-echo Starting Pulsarr...
-.\\bun.exe run --bun dist\\server.js %*
+.\\pulsarr.exe %*
 
 echo.
 echo Pulsarr has exited (code: %ERRORLEVEL%)
@@ -393,12 +191,10 @@ if not exist "!NEW!\\start.bat" (
   rd /s /q "%STAGEDIR%" 2>nul
   exit /b 1
 )
-for %%D in (dist node_modules migrations packages) do (
-  if not exist "!NEW!\\%%D" (
-    echo This release zip is incomplete ^(%%D missing^).
-    rd /s /q "%STAGEDIR%" 2>nul
-    exit /b 1
-  )
+if not exist "!NEW!\\pulsarr.exe" if not exist "!NEW!\\bun.exe" (
+  echo This release zip is incomplete ^(pulsarr.exe missing^).
+  rd /s /q "%STAGEDIR%" 2>nul
+  exit /b 1
 )
 
 if exist "!INSTALL!\\pulsarr-service.exe" (
@@ -408,9 +204,21 @@ if exist "!INSTALL!\\pulsarr-service.exe" (
 )
 
 echo Replacing application files...
-rem Only Pulsarr-owned code dirs are removed; /E copies without purging the rest.
-rem rd exits 0 even when a locked file survives, so verify each dir is gone.
+rem Programs go first, so a running copy stops the update before anything changes.
+rem del and rd exit 0 even when a locked file survives, so check each one is gone.
+for %%F in (pulsarr.exe bun.exe) do (
+  for /l %%I in (1,1,15) do if exist "!INSTALL!\\%%F" (
+    del /f /q "!INSTALL!\\%%F" >nul 2>&1
+    if exist "!INSTALL!\\%%F" ping -n 2 127.0.0.1 >nul
+  )
+  if exist "!INSTALL!\\%%F" (
+    echo Failed to remove !INSTALL!\\%%F. Make sure Pulsarr is fully stopped and retry.
+    rd /s /q "%STAGEDIR%" 2>nul
+    exit /b 1
+  )
+)
 for %%D in (dist node_modules migrations packages) do (
+  rd "!NEW!\\%%D" 2>nul
   rd /s /q "!INSTALL!\\%%D" 2>nul
   if exist "!INSTALL!\\%%D" (
     echo Failed to remove !INSTALL!\\%%D. Make sure Pulsarr is fully stopped and retry.
@@ -418,6 +226,8 @@ for %%D in (dist node_modules migrations packages) do (
     exit /b 1
   )
 )
+del /q "!INSTALL!\\bun.lock" "!INSTALL!\\package.json" 2>nul
+rem /E copies without purging the rest.
 robocopy "!NEW!" "!INSTALL!" /E /R:2 /W:2 /NFL /NDL /NJH /NJS /NP >nul
 set "RC=!ERRORLEVEL!"
 rd /s /q "%STAGEDIR%" 2>nul
@@ -713,185 +523,109 @@ Migrations run automatically on startup.
 - Configuration and data live in %PROGRAMDATA%\\Pulsarr (.env, db, and logs)
 `
 
-function getReadme(zipSuffix: string): string {
-  if (zipSuffix.includes('windows')) return README_WINDOWS
-  if (zipSuffix.includes('macos')) return README_MACOS
-  return README_LINUX
+const isWindows = process.platform === 'win32'
+const binaryName = isWindows ? 'pulsarr.exe' : 'pulsarr'
+const zipSuffix = ZIP_SUFFIXES[`${process.platform}-${process.arch}`]
+if (!zipSuffix) {
+  throw new Error(`Unsupported platform: ${process.platform} ${process.arch}`)
+}
+const zipName = `pulsarr-v${packageJson.version}-${zipSuffix}`
+const outDir = resolve(BUILD_DIR, zipName)
+const zipPath = `${outDir}.zip`
+const args = new Set(process.argv.slice(2))
+
+function run(cmd: string, cmdArgs: string[], cwd = PROJECT_ROOT) {
+  execFileSync(cmd, cmdArgs, { stdio: 'inherit', cwd })
 }
 
-for (const platform of PLATFORMS) {
-  if (currentOnly && platform.detectName !== currentPlatform) {
-    continue
+function writeScript(name: string, content: string) {
+  const path = resolve(outDir, name)
+  writeFileSync(path, content)
+  chmodSync(path, 0o755)
+}
+
+// cmd can miss labels in a batch file with LF line endings
+function writeBatch(name: string, content: string) {
+  writeFileSync(resolve(outDir, name), content.replaceAll('\n', '\r\n'))
+}
+
+function writeEnvExample() {
+  const content = readFileSync(resolve(PROJECT_ROOT, '.env.example'), 'utf8')
+  const placeholder = /^# tmdbApiKey=$/m
+  const tmdbKey = process.env.TMDBAPIKEY
+  if (tmdbKey && !placeholder.test(content)) {
+    throw new Error('.env.example has no "# tmdbApiKey=" line to fill in')
   }
-
-  const zipName = `pulsarr-v${VERSION}-${platform.zipSuffix}`
-  const platformDir = resolve(BUILD_DIR, zipName)
-  const isWindows = platform.zipSuffix.includes('windows')
-
-  console.log(`    ${platform.zipSuffix}...`)
-
-  cpSync(COMMON_DIR, platformDir, { recursive: true })
-
-  const bunUrl = `https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${platform.bunArchive}.zip`
-  const bunTmp = resolve(BUILD_DIR, `_bun_${platform.detectName}.zip`)
-  const checksumUrl = `https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/SHASUMS256.txt`
-  const checksumFile = resolve(BUILD_DIR, '_bun_checksums.txt')
-
-  if (!existsSync(bunTmp)) {
-    runFile('curl', ['-fsSL', bunUrl, '-o', bunTmp])
-
-    if (!existsSync(checksumFile)) {
-      runFile('curl', ['-fsSL', checksumUrl, '-o', checksumFile])
-    }
-    const checksums = readFileSync(checksumFile, 'utf8')
-    const expectedLine = checksums
-      .split('\n')
-      .find((line) => line.includes(`${platform.bunArchive}.zip`))
-    if (!expectedLine) {
-      rmSync(bunTmp, { force: true })
-      throw new Error(
-        `Checksum entry not found for ${platform.bunArchive}.zip in SHASUMS256.txt`,
-      )
-    }
-    const expectedHash = expectedLine.split(/\s+/)[0]
-    const fileBuffer = readFileSync(bunTmp)
-    const hasher = new Bun.CryptoHasher('sha256')
-    hasher.update(fileBuffer)
-    const actualHash = hasher.digest('hex')
-    if (actualHash !== expectedHash) {
-      rmSync(bunTmp, { force: true })
-      throw new Error(
-        `Checksum mismatch for ${platform.bunArchive}.zip: expected ${expectedHash}, got ${actualHash}`,
-      )
-    }
-    console.log(`      Checksum verified for ${platform.bunArchive}.zip`)
-  }
-
-  try {
-    runFile('unzip', [
-      '-qjo',
-      bunTmp,
-      `*/${platform.bunBinary}`,
-      '-d',
-      `${platformDir}/`,
-    ])
-  } catch (_e1) {
-    try {
-      runFile('unzip', [
-        '-qjo',
-        bunTmp,
-        platform.bunBinary,
-        '-d',
-        `${platformDir}/`,
-      ])
-    } catch (_e2) {
-      throw new Error(
-        `Failed to extract Bun binary from ${bunTmp}: tried nested and flat patterns`,
-      )
-    }
-  }
-
-  try {
-    chmodSync(resolve(platformDir, platform.bunBinary), 0o755)
-  } catch {
-    // Windows binaries don't need chmod
-  }
-
-  if (isWindows) {
-    writeFileSync(resolve(platformDir, 'start.bat'), WINDOWS_START)
-    writeFileSync(resolve(platformDir, 'update.bat'), UPDATE_WINDOWS)
-
-    const winswTmp = resolve(BUILD_DIR, '_winsw.exe')
-    if (!existsSync(winswTmp)) {
-      runFile('curl', ['-fsSL', WINSW_URL, '-o', winswTmp])
-    }
-    const winswHasher = new Bun.CryptoHasher('sha256')
-    winswHasher.update(readFileSync(winswTmp))
-    const winswHash = winswHasher.digest('hex')
-    if (winswHash !== WINSW_SHA256) {
-      rmSync(winswTmp, { force: true })
-      throw new Error(
-        `Checksum mismatch for WinSW-x64.exe: expected ${WINSW_SHA256}, got ${winswHash}`,
-      )
-    }
-    console.log('      Checksum verified for WinSW-x64.exe')
-    cpSync(winswTmp, resolve(platformDir, 'pulsarr-service.exe'))
-    writeFileSync(resolve(platformDir, 'pulsarr-service.xml'), WINSW_XML)
-    writeFileSync(
-      resolve(platformDir, 'install-service.bat'),
-      INSTALL_SERVICE_BAT,
-    )
-    writeFileSync(
-      resolve(platformDir, 'uninstall-service.bat'),
-      UNINSTALL_SERVICE_BAT,
-    )
-  } else {
-    const startPath = resolve(platformDir, 'start.sh')
-    writeFileSync(startPath, UNIX_START)
-    chmodSync(startPath, 0o755)
-
-    const updatePath = resolve(platformDir, 'update.sh')
-    writeFileSync(updatePath, UPDATE_UNIX)
-    chmodSync(updatePath, 0o755)
-  }
-
   writeFileSync(
-    resolve(platformDir, 'README.txt'),
-    getReadme(platform.zipSuffix),
+    resolve(outDir, '.env.example'),
+    tmdbKey
+      ? content.replace(placeholder, () => `tmdbApiKey=${tmdbKey}`)
+      : content,
   )
-
-  runFile('zip', ['-qr', `${zipName}.zip`, zipName], BUILD_DIR)
-
-  const zipSize = statSync(resolve(BUILD_DIR, `${zipName}.zip`)).size
-  console.log(`      -> ${zipName}.zip (${formatSize(zipSize)})`)
 }
 
-// Cleanup - keep unzipped dirs when --run needs them
-rmSync(COMMON_DIR, { recursive: true, force: true })
-const currentPlatformConfig = PLATFORMS.find(
-  (p) => p.detectName === currentPlatform,
-)
-const currentZipName = currentPlatformConfig
-  ? `pulsarr-v${VERSION}-${currentPlatformConfig.zipSuffix}`
-  : null
-
-for (const f of readdirSync(BUILD_DIR)) {
-  const fullPath = resolve(BUILD_DIR, f)
-  if (
-    f.startsWith('_bun_') ||
-    f === '_winsw.exe' ||
-    f === '_bun_checksums.txt'
-  ) {
-    rmSync(fullPath, { force: true })
-  } else if (!f.endsWith('.zip') && statSync(fullPath).isDirectory()) {
-    if (runAfter && f === currentZipName) {
-      continue
-    }
-    rmSync(fullPath, { recursive: true, force: true })
+function addServiceWrapper() {
+  const wrapper = resolve(outDir, 'pulsarr-service.exe')
+  run('curl', ['-fsSL', WINSW_URL, '-o', wrapper])
+  const hash = new Bun.CryptoHasher('sha256')
+    .update(readFileSync(wrapper))
+    .digest('hex')
+  if (hash !== WINSW_SHA256) {
+    throw new Error(
+      `Checksum mismatch for WinSW-x64.exe: expected ${WINSW_SHA256}, got ${hash}`,
+    )
   }
+  writeFileSync(resolve(outDir, 'pulsarr-service.xml'), WINSW_XML)
 }
 
-console.log('')
-console.log('=== Build complete ===')
-console.log('')
-console.log('Artifacts:')
-for (const f of readdirSync(BUILD_DIR)
-  .filter((f) => f.endsWith('.zip'))
-  .sort()) {
-  const size = statSync(resolve(BUILD_DIR, f)).size
-  console.log(`  ${f} (${formatSize(size)})`)
+if (!args.has('--skip-build')) {
+  run('bun', ['run', 'build:binary'])
+}
+const binary = resolve(PROJECT_ROOT, 'dist', binaryName)
+if (!existsSync(binary)) {
+  throw new Error(`${binary} not found. Run again without --skip-build.`)
 }
 
-if (runAfter) {
-  const target = PLATFORMS.find((p) => p.detectName === currentPlatform)
-  if (target) {
-    const dir = resolve(BUILD_DIR, `pulsarr-v${VERSION}-${target.zipSuffix}`)
-    console.log('')
-    console.log('=== Starting Pulsarr from native build ===')
-    if (target.zipSuffix.includes('windows')) {
-      run('cmd /c start.bat', dir)
-    } else {
-      run('./start.sh', dir)
-    }
+rmSync(BUILD_DIR, { recursive: true, force: true })
+for (const dir of LEGACY_DIRS) {
+  mkdirSync(resolve(outDir, dir), { recursive: true })
+}
+cpSync(binary, resolve(outDir, binaryName))
+writeEnvExample()
+
+if (isWindows) {
+  writeBatch('start.bat', WINDOWS_START)
+  // Installed updaters resume in this file at a fixed byte, so its LF endings and the text above :staged must not change
+  writeFileSync(resolve(outDir, 'update.bat'), UPDATE_WINDOWS)
+  writeBatch('install-service.bat', INSTALL_SERVICE_BAT)
+  writeBatch('uninstall-service.bat', UNINSTALL_SERVICE_BAT)
+  addServiceWrapper()
+  writeFileSync(resolve(outDir, 'README.txt'), README_WINDOWS)
+  // Windows has no zip command, and Git Bash puts a tar that cannot write zips first in PATH
+  run(
+    resolve(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'),
+    ['-a', '-cf', `${zipName}.zip`, zipName],
+    BUILD_DIR,
+  )
+} else {
+  writeScript('start.sh', UNIX_START)
+  writeScript('update.sh', UPDATE_UNIX)
+  writeFileSync(
+    resolve(outDir, 'README.txt'),
+    process.platform === 'darwin' ? README_MACOS : README_LINUX,
+  )
+  run('zip', ['-qr', `${zipName}.zip`, zipName], BUILD_DIR)
+}
+
+const sizeMb = statSync(zipPath).size / (1024 * 1024)
+console.log(`Built ${zipPath} (${sizeMb.toFixed(0)}M)`)
+
+if (args.has('--run')) {
+  if (isWindows) {
+    run('cmd', ['/c', 'start.bat'], outDir)
+  } else {
+    run('./start.sh', [], outDir)
   }
+} else {
+  rmSync(outDir, { recursive: true })
 }

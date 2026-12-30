@@ -13,7 +13,6 @@ set -euo pipefail
 VERSION="${1:?Usage: build-app.sh <version> <arch>}"
 ARCH="${2:?Usage: build-app.sh <version> <arch>}"
 
-# Strip 'v' prefix if present for version numbers
 VERSION_NUM="${VERSION#v}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -21,48 +20,37 @@ APP="Pulsarr.app"
 
 echo "Building ${APP} version ${VERSION} for ${ARCH}..."
 
-# Clean up any existing .app
 rm -rf "$APP"
 
-# Create .app bundle structure
 mkdir -p "$APP/Contents/MacOS"
 mkdir -p "$APP/Contents/Resources"
 
-# Copy all runtime files to MacOS directory
-cp -r bun start.sh dist migrations packages node_modules package.json "$APP/Contents/MacOS/"
+# LaunchAgents run Contents/MacOS/pulsarr, so the wrapper keeps that name
+cp pulsarr "$APP/Contents/MacOS/pulsarr-server"
+chmod +x "$APP/Contents/MacOS/pulsarr-server"
 
-# Make bun and start.sh executable
-chmod +x "$APP/Contents/MacOS/bun"
-chmod +x "$APP/Contents/MacOS/start.sh"
-
-# Copy resources
 cp .env.example "$APP/Contents/Resources/"
 cp "${SCRIPT_DIR}/pulsarr.icns" "$APP/Contents/Resources/"
 
-# Create wrapper script that sets dataDir for user config location
 cat > "$APP/Contents/MacOS/pulsarr" << 'WRAPPER_EOF'
 #!/bin/bash
 set -euo pipefail
 
-# Set data directory to user's config folder
 export dataDir="$HOME/.config/Pulsarr"
 
-# Create data directory structure if needed
 mkdir -p "$dataDir/db" "$dataDir/logs"
 
-# Copy .env.example if .env doesn't exist
 if [[ ! -f "$dataDir/.env" ]]; then
     cp "$(dirname "$0")/../Resources/.env.example" "$dataDir/.env"
     echo "Created $dataDir/.env - please configure before first run"
 fi
 
-# Change to MacOS directory and run
+# The full path lets "pkill -f Pulsarr.app" find the process
 cd "$(dirname "$0")"
-exec ./start.sh "$@"
+exec "$PWD/pulsarr-server" "$@"
 WRAPPER_EOF
 chmod +x "$APP/Contents/MacOS/pulsarr"
 
-# Create Info.plist
 cat > "$APP/Contents/Info.plist" << PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -94,10 +82,8 @@ cat > "$APP/Contents/Info.plist" << PLIST_EOF
 </plist>
 PLIST_EOF
 
-# Create DMG with Applications symlink for drag-to-install UX
 OUTPUT_NAME="pulsarr-${VERSION}-macos-${ARCH}.dmg"
 
-# Check if create-dmg is available
 if command -v create-dmg &> /dev/null; then
     create-dmg \
         --volname "Pulsarr" \
@@ -110,7 +96,6 @@ if command -v create-dmg &> /dev/null; then
         "$OUTPUT_NAME" \
         "$APP"
 else
-    # Fallback: create DMG manually with hdiutil
     echo "create-dmg not found, using hdiutil fallback..."
 
     DMG_TEMP="dmg_temp"
@@ -122,7 +107,6 @@ else
     rm -rf "$DMG_TEMP"
 fi
 
-# Clean up .app directory
 rm -rf "$APP"
 
 echo "Created ${OUTPUT_NAME}"
