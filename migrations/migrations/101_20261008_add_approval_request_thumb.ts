@@ -5,19 +5,23 @@ export async function up(knex: Knex): Promise<void> {
     table.string('thumb').nullable()
   })
 
+  const firstThumb = () =>
+    knex('watchlist_items as w')
+      .select('w.thumb')
+      .where('w.key', knex.ref('approval_requests.content_key'))
+      .whereNotNull('w.thumb')
+      .whereNot('w.thumb', '')
+      .orderBy('w.id')
+      .limit(1)
+
+  // SQLite before 3.52, which macOS 26 and older provide, rejects outer columns in a subquery's ORDER BY
   await knex('approval_requests')
     .whereNull('thumb')
     .update({
-      thumb: knex('watchlist_items as w')
-        .select('w.thumb')
-        .where('w.key', knex.ref('approval_requests.content_key'))
-        .whereNotNull('w.thumb')
-        .whereNot('w.thumb', '')
-        .orderByRaw(
-          'CASE WHEN w.user_id = approval_requests.user_id THEN 0 ELSE 1 END',
-        )
-        .orderBy('w.id')
-        .limit(1),
+      thumb: knex.raw('coalesce(?, ?)', [
+        firstThumb().where('w.user_id', knex.ref('approval_requests.user_id')),
+        firstThumb(),
+      ]),
     })
 }
 

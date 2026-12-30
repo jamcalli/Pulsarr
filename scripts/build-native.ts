@@ -186,13 +186,15 @@ cpSync(
   resolve(COMMON_DIR, 'migrations', 'migrate.ts'),
 )
 
-// packages/ - better-sqlite3-bun shim (package.json uses file: reference)
+// packages/ - local packages (package.json uses file: references)
 mkdirSync(resolve(COMMON_DIR, 'packages'), { recursive: true })
-cpSync(
-  resolve(PROJECT_ROOT, 'packages', 'better-sqlite3-bun'),
-  resolve(COMMON_DIR, 'packages', 'better-sqlite3-bun'),
-  { recursive: true },
-)
+for (const name of ['better-sqlite3-bun', 'runtime-env']) {
+  cpSync(
+    resolve(PROJECT_ROOT, 'packages', name),
+    resolve(COMMON_DIR, 'packages', name),
+    { recursive: true },
+  )
+}
 
 cpSync(
   resolve(PROJECT_ROOT, '.env.example'),

@@ -1,13 +1,12 @@
 import fs from 'node:fs'
-import { parseEnv } from 'node:util'
 import { DEFAULT_LOG_LEVEL } from '@root/schemas/config/config.schema.js'
 import type { LogLevel } from '@root/types/logs.types.js'
-import { resolveEnvPath, resolveLogPath } from '@utils/data-dir.js'
 import { LogFileDestination } from '@utils/log-file-destination.js'
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify'
 import type { DestinationStream, LoggerOptions } from 'pino'
 import pino from 'pino'
 import pretty from 'pino-pretty'
+import { loadEnvFile, resolveLogPath } from 'pulsarr-runtime-env'
 import * as rfs from 'rotating-file-stream'
 
 export type LogDestination = 'terminal' | 'file' | 'both'
@@ -53,16 +52,8 @@ export function parseModuleFromMsg(msg: string): {
   return { module: undefined, message: msg }
 }
 
-// Load .env file early for logger configuration
-// Resolve data directory deterministically from platform (Windows/macOS)
-// or fall back to project-relative paths (Linux/Docker)
-const envPath = resolveEnvPath()
-if (fs.existsSync(envPath)) {
-  const parsed = parseEnv(fs.readFileSync(envPath, 'utf-8'))
-  for (const [key, value] of Object.entries(parsed)) {
-    process.env[key] ??= value
-  }
-}
+// Logging settings are read before the config plugin loads the .env file
+loadEnvFile()
 
 /**
  * Creates a custom error serializer that handles both standard errors and custom HttpError objects.

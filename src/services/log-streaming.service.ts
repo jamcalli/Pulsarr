@@ -3,13 +3,13 @@ import { type FileHandle, open, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { LogEntry, LogValue } from '@root/types/logs.types.js'
-import { resolveLogPath } from '@utils/data-dir.js'
 import {
   createServiceLogger,
   parseModuleFromMsg,
   pinoLevelToName,
 } from '@utils/logger.js'
 import type { FastifyBaseLogger } from 'fastify'
+import { resolveLogPath } from 'pulsarr-runtime-env'
 
 export interface LogStreamingOptions {
   tail: number
