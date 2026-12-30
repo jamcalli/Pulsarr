@@ -28,12 +28,16 @@ import { PLEX_SESSION_MONITORING_DEFAULTS } from '@root/schemas/session-monitori
 import { QuotaTypeSchema } from '@root/schemas/shared/quota-type.schema.js'
 import type { Config, RawConfig } from '@root/types/config.types.js'
 import { parseAllowedHosts } from '@utils/allowed-hosts.js'
-import { resolveDbPath, resolveEnvPath } from '@utils/data-dir.js'
 import { parseTrustedProxies } from '@utils/ip.js'
 import { parseJsonOr } from '@utils/json.js'
 import { parseAllowedOrigins } from '@utils/request-origin.js'
 import type { FastifyInstance } from 'fastify'
 import fp from 'fastify-plugin'
+import {
+  POSTGRES_DEFAULTS,
+  resolveDbPath,
+  resolveEnvPath,
+} from 'pulsarr-runtime-env'
 
 const generateSecret = () => crypto.randomBytes(32).toString('hex')
 
@@ -68,23 +72,23 @@ const schema = {
     },
     dbHost: {
       type: 'string',
-      default: 'localhost',
+      default: POSTGRES_DEFAULTS.host,
     },
     dbPort: {
       type: 'number',
-      default: 5432,
+      default: POSTGRES_DEFAULTS.port,
     },
     dbName: {
       type: 'string',
-      default: 'pulsarr',
+      default: POSTGRES_DEFAULTS.database,
     },
     dbUser: {
       type: 'string',
-      default: 'postgres',
+      default: POSTGRES_DEFAULTS.user,
     },
     dbPassword: {
       type: 'string',
-      default: 'pulsarrpostgrespw',
+      default: POSTGRES_DEFAULTS.password,
     },
     dbConnectionString: {
       type: 'string',
@@ -631,7 +635,7 @@ export default fp(
           )
         }
 
-        if (parsedConfig.dbPassword === 'pulsarrpostgrespw') {
+        if (parsedConfig.dbPassword === POSTGRES_DEFAULTS.password) {
           fastify.log.warn(
             'WARNING: Using default PostgreSQL password. Please change this for production deployments!',
           )

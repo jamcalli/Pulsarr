@@ -1,0 +1,9 @@
+{
+  "name": "pulsarr-runtime-env",
+  "version": "1.0.0",
+  "description": "Data folder paths, .env loading and Postgres defaults shared by the Pulsarr server and migrations",
+  "main": "index.ts",
+  "types": "index.ts",
+  "type": "module",
+  "license": "AGPL-3.0"
+}

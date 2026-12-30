@@ -1,14 +1,17 @@
-import { resolve } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import {
+  loadEnvFile,
   projectRoot,
   resolveDataDir,
   resolveDbPath,
   resolveEnvPath,
   resolveLogPath,
-} from '@utils/data-dir.js'
+} from 'pulsarr-runtime-env'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-describe('data-dir', () => {
+describe('runtime-env', () => {
   const originalPlatform = process.platform
   const originalEnv = { ...process.env }
 
@@ -103,6 +106,40 @@ describe('data-dir', () => {
     it('should fall back to project-relative path', () => {
       Object.defineProperty(process, 'platform', { value: 'linux' })
       expect(resolveEnvPath()).toBe(resolve(projectRoot, '.env'))
+    })
+  })
+
+  describe('loadEnvFile', () => {
+    let dir: string
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'pulsarr-env-'))
+      process.env.dataDir = dir
+      delete process.env.dbHost
+      delete process.env.dbUser
+    })
+
+    afterEach(() => {
+      rmSync(dir, { recursive: true })
+    })
+
+    it('should load the .env file from the data folder', () => {
+      writeFileSync(join(dir, '.env'), 'dbHost=from-file\n')
+      loadEnvFile()
+      expect(process.env.dbHost).toBe('from-file')
+    })
+
+    it('should keep variables that are already set', () => {
+      process.env.dbHost = 'from-environment'
+      writeFileSync(join(dir, '.env'), 'dbHost=from-file\ndbUser=file-user\n')
+      loadEnvFile()
+      expect(process.env.dbHost).toBe('from-environment')
+      expect(process.env.dbUser).toBe('file-user')
+    })
+
+    it('should do nothing when there is no .env file', () => {
+      loadEnvFile()
+      expect(process.env.dbHost).toBeUndefined()
     })
   })
 })

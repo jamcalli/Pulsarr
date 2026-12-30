@@ -1,33 +1,14 @@
 import fs from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { parseEnv } from 'node:util'
 import Database from 'better-sqlite3'
 import type { Knex } from 'knex'
-
-// A compiled executable keeps its modules in a read-only virtual filesystem, so the root is the folder holding the binary
-const isCompiled = /^(\/\$bunfs\/|[A-Za-z]:\\~BUN\\)/.test(import.meta.dirname)
-const projectRoot = isCompiled
-  ? dirname(process.execPath)
-  : resolve(import.meta.dirname, '..')
-
-// Keep in step with src/utils/data-dir.ts, which migrations cannot import
-function resolveDataDir(): string | null {
-  if (process.env.dataDir) return process.env.dataDir
-  if (process.platform === 'win32') {
-    const programData = process.env.PROGRAMDATA || process.env.ALLUSERSPROFILE
-    if (programData) return resolve(programData, 'Pulsarr')
-  }
-  if (process.platform === 'darwin') {
-    const home = process.env.HOME
-    if (home) return resolve(home, '.config', 'Pulsarr')
-  }
-  return null
-}
-
-function resolveDbDir(): string {
-  const dir = resolveDataDir()
-  return dir ? resolve(dir, 'db') : resolve(projectRoot, 'data', 'db')
-}
+import {
+  loadEnvFile,
+  POSTGRES_DEFAULTS,
+  projectRoot,
+  resolveDataDir,
+  resolveDbPath,
+} from 'pulsarr-runtime-env'
 
 export function resolveBackupDir(): string {
   const dir = resolveDataDir()
@@ -37,13 +18,7 @@ export function resolveBackupDir(): string {
 // Read before the .env file loads, so a dataDir set only there never triggers the installer recovery
 const installerDataDir = resolveDataDir()
 
-const envFilePath = resolve(installerDataDir ?? projectRoot, '.env')
-if (fs.existsSync(envFilePath)) {
-  const parsed = parseEnv(fs.readFileSync(envFilePath, 'utf-8'))
-  for (const [key, value] of Object.entries(parsed)) {
-    process.env[key] ??= value
-  }
-}
+loadEnvFile()
 
 const isPostgres = (process.env.dbType || 'sqlite') === 'postgres'
 
@@ -193,7 +168,7 @@ function writeMarker(markerPath: string): void {
 }
 
 function ensureDbDirectory(): string {
-  const dbDirectory = resolveDbDir()
+  const dbDirectory = resolveDbPath()
 
   if (installerDataDir && !isPostgres) {
     try {
@@ -217,17 +192,19 @@ export const getPostgresConnection = () => {
     return process.env.dbConnectionString
   }
 
-  const port = Number.parseInt(process.env.dbPort || '5432', 10)
+  const port = process.env.dbPort
+    ? Number.parseInt(process.env.dbPort, 10)
+    : POSTGRES_DEFAULTS.port
   if (Number.isNaN(port) || port < 1 || port > 65535) {
     throw new Error('Invalid database port number')
   }
 
   return {
-    host: process.env.dbHost || 'localhost',
+    host: process.env.dbHost || POSTGRES_DEFAULTS.host,
     port,
-    user: process.env.dbUser || 'postgres',
-    password: process.env.dbPassword || undefined,
-    database: process.env.dbName || 'pulsarr',
+    user: process.env.dbUser || POSTGRES_DEFAULTS.user,
+    password: process.env.dbPassword || POSTGRES_DEFAULTS.password,
+    database: process.env.dbName || POSTGRES_DEFAULTS.database,
   }
 }
 

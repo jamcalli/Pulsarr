@@ -3,8 +3,8 @@ import {
   INTERNAL_CONFIG_KEYS,
   STORED_CONFIG_KEYS,
 } from '@root/schemas/config/config-defaults.js'
-import { resolveDbPath } from '@utils/data-dir.js'
 import type { FastifyInstance } from 'fastify'
+import { resolveDbPath } from 'pulsarr-runtime-env'
 import {
   afterEach,
   beforeAll,
